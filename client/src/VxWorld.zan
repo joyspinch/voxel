@@ -1,0 +1,364 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Kit;
+
+// 浮岛世界：56×40×56 体素。负责生成、存取、可见面列表、天光遮蔽、射线拾取、碰撞、存读档。
+public class VxWorld {
+    public const int W = 56;
+    public const int H = 40;
+    public const int D = 56;
+    public const int Top = 16;          // 地块（工地）地表高度
+    public byte[] b;
+    public int[] height;                // 每列最高的不透光方块 y（-1 = 空列）
+    public bool dirty = true;
+    public List<int> visible;           // 可见方块索引，按类型分段排好
+    public int seed;
+
+    // 工地（委托建在这里）：中心 x,z
+    public static int[] PlotX = new int[] { 28, 17, 39, 39, 17, 28 };
+    public static int[] PlotZ = new int[] { 18, 24, 24, 37, 37, 41 };
+    public const int SpawnX = 28;
+    public const int SpawnZ = 30;
+
+    public VxWorld() {
+        this.b = new byte[W * H * D];
+        this.height = new int[W * D];
+        this.visible = new List<int>();
+    }
+
+    public static int Idx(int x, int y, int z) { return (y * D + z) * W + x; }
+    public bool In(int x, int y, int z) { return x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D; }
+    public int Get(int x, int y, int z) {
+        if (!this.In(x, y, z)) { return 0; }
+        return (int)this.b[VxWorld.Idx(x, y, z)];
+    }
+    public void Set(int x, int y, int z, int v) {
+        if (!this.In(x, y, z)) { return; }
+        this.b[VxWorld.Idx(x, y, z)] = (byte)v;
+        this.dirty = true;
+        this.FixHeight(x, z);
+    }
+    void FixHeight(int x, int z) {
+        int h = -1;
+        for (int y = H - 1; y >= 0; y = y - 1) {
+            int v = (int)this.b[VxWorld.Idx(x, y, z)];
+            if (v != 0 && v != Blk.Glass && v != Blk.Ice && v != Blk.Flower) { h = y; break; }
+        }
+        this.height[z * W + x] = h;
+    }
+
+    // ---------- 生成 ----------
+    static double Hash(int x, int z, int s) {
+        int h = x * 374761393 + z * 668265263 + s * 982451653;
+        h = (h ^ (h >> 13)) * 1274126177;
+        h = h ^ (h >> 16);
+        return (double)(h & 0xFFFF) / 65535.0;
+    }
+    static double Noise(double x, double z, int s) {
+        int x0 = (int)Math.Floor(x); int z0 = (int)Math.Floor(z);
+        double fx = x - x0; double fz = z - z0;
+        fx = fx * fx * (3 - 2 * fx); fz = fz * fz * (3 - 2 * fz);
+        double a = VxWorld.Hash(x0, z0, s); double bb = VxWorld.Hash(x0 + 1, z0, s);
+        double c = VxWorld.Hash(x0, z0 + 1, s); double d = VxWorld.Hash(x0 + 1, z0 + 1, s);
+        return a + (bb - a) * fx + (c - a) * fz + (a - bb - c + d) * fx * fz;
+    }
+
+    public int biome;           // 0 草岛 1 沙洲 2 雪顶 3 樱花 4 创造平台
+    public static string[] BiomeNames = new string[] { "云端草岛", "沙洲岛", "雪顶岛", "樱花岛", "创造平台" };
+    int TopBlock() { return this.biome == 1 ? Blk.Sand : (this.biome == 2 ? Blk.Snow : Blk.Grass); }
+    int SubBlock() { return this.biome == 1 ? Blk.Sandstone : Blk.Dirt; }
+
+    public void Generate(int seed) { this.Generate(seed, 0); }
+    public void Generate(int seed, int biome) {
+        this.seed = seed;
+        this.biome = biome;
+        if (biome == 4) { this.GenFlat(); return; }
+        for (int i = 0; i < this.b.Length; i = i + 1) { this.b[i] = 0; }
+        KRng r = new KRng(seed);
+        double cx = 28; double cz = 29;
+        for (int z = 0; z < D; z = z + 1) {
+            for (int x = 0; x < W; x = x + 1) {
+                double dx = x - cx; double dz = z - cz;
+                double ang = Math.Atan2(dz, dx);
+                double R = 21.5 + 2.5 * Math.Sin(ang * 3 + seed) + 1.5 * Math.Sin(ang * 5 + seed * 2) + (VxWorld.Noise(x * 0.2, z * 0.2, seed) - 0.5) * 2;
+                double d = Math.Sqrt(dx * dx + dz * dz);
+                if (d > R) { continue; }
+                double edge = d / R;
+                // 地表起伏：低频丘陵，中心偏平
+                double hill = (VxWorld.Noise(x * 0.11, z * 0.11, seed + 7) - 0.5) * 6 + (VxWorld.Noise(x * 0.25, z * 0.25, seed + 9) - 0.5) * 2;
+                int top = Top + (int)Math.Round(hill * Math.Min(1.0, edge * 1.6));
+                if (edge > 0.86) { top = top - 1; }
+                // 底部：倒锥 + 噪声
+                double depth = (1 - edge * edge) * 15 + VxWorld.Noise(x * 0.3, z * 0.3, seed + 3) * 4 + 2;
+                int bottom = top - (int)depth;
+                if (bottom < 1) { bottom = 1; }
+                bool beach = edge > 0.84;
+                for (int y = bottom; y <= top; y = y + 1) {
+                    int v;
+                    if (y == top) { v = beach ? (biome == 2 ? Blk.Snow : Blk.Sand) : this.TopBlock(); }
+                    else if (y >= top - 2) { v = beach ? (biome == 2 ? Blk.Dirt : Blk.Sand) : this.SubBlock(); }
+                    else {
+                        v = Blk.Stone;
+                        // 晶矿：岛底部的石层里，越深越多
+                        double oreN = VxWorld.Noise(x * 0.45, y * 0.45 + z * 0.3, seed + 11);
+                        if (y < top - 5 && oreN > 0.78 && r.Range(100) < 55) { v = Blk.Ore; }
+                    }
+                    this.b[VxWorld.Idx(x, y, z)] = (byte)v;
+                }
+            }
+        }
+        // 工地与出生点推平（地表 = Top，往上清空）
+        for (int p = 0; p < PlotX.Length; p = p + 1) { this.Flatten(PlotX[p], PlotZ[p], 4); }
+        this.Flatten(SpawnX, SpawnZ, 3);
+        // 树
+        int trees = 0; int tries = 0;
+        while (trees < 16 && tries < 600) {
+            tries = tries + 1;
+            int x = 4 + r.Range(W - 8); int z = 4 + r.Range(D - 8);
+            int top = this.SurfaceY(x, z);
+            if (top < 0 || this.Get(x, top, z) != this.TopBlock()) { continue; }
+            if (this.NearPlot(x, z, 7)) { continue; }
+            this.Tree(x, top + 1, z, r);
+            trees = trees + 1;
+        }
+        // 石堆
+        for (int k = 0; k < 6; k = k + 1) {
+            int x = 6 + r.Range(W - 12); int z = 6 + r.Range(D - 12);
+            int top = this.SurfaceY(x, z);
+            if (top < 0 || this.NearPlot(x, z, 6)) { continue; }
+            for (int dz = -1; dz <= 1; dz = dz + 1) { for (int dx = -1; dx <= 1; dx = dx + 1) {
+                if (r.Range(100) < 70) { this.b[VxWorld.Idx(x + dx, top + 1, z + dz)] = (byte)Blk.Stone; }
+            } }
+            // 石堆顶上常常嵌着晶矿露头，前期不用钻到岛底也能拿到第一块晶矿
+            this.b[VxWorld.Idx(x, top + 2, z)] = (byte)(k % 3 != 2 ? Blk.Ore : Blk.Stone);
+        }
+        // 花丛 / 冰池
+        int wantF = biome == 3 ? 60 : (biome == 0 ? 36 : (biome == 1 ? 14 : 8));
+        int flowers = 0; int ft = 0;
+        while (flowers < wantF && ft < 3000) {
+            ft = ft + 1;
+            int x = 3 + r.Range(W - 6); int z = 3 + r.Range(D - 6);
+            int top = this.SurfaceY(x, z);
+            if (top < 0 || top + 1 >= H || this.NearPlot(x, z, 5)) { continue; }
+            int tb = this.Get(x, top, z);
+            if (tb != Blk.Grass && tb != Blk.Sand && tb != Blk.Snow) { continue; }
+            this.b[VxWorld.Idx(x, top + 1, z)] = (byte)Blk.Flower;
+            flowers = flowers + 1;
+        }
+        if (biome == 2) {
+            for (int k = 0; k < 5; k = k + 1) {
+                int cx2 = 8 + r.Range(W - 16); int cz2 = 8 + r.Range(D - 16);
+                if (this.NearPlot(cx2, cz2, 7)) { continue; }
+                for (int dz = -2; dz <= 2; dz = dz + 1) { for (int dx = -2; dx <= 2; dx = dx + 1) {
+                    if (dx * dx + dz * dz > 5) { continue; }
+                    int t2 = this.SurfaceY(cx2 + dx, cz2 + dz);
+                    if (t2 > 0 && this.Get(cx2 + dx, t2, cz2 + dz) == Blk.Snow) { this.b[VxWorld.Idx(cx2 + dx, t2, cz2 + dz)] = (byte)Blk.Ice; }
+                } }
+            }
+        }
+        for (int z = 0; z < D; z = z + 1) { for (int x = 0; x < W; x = x + 1) { this.FixHeight(x, z); } }
+        this.dirty = true;
+    }
+    void GenFlat() {
+        for (int i = 0; i < this.b.Length; i = i + 1) { this.b[i] = 0; }
+        for (int z = 2; z < D - 2; z = z + 1) {
+            for (int x = 2; x < W - 2; x = x + 1) {
+                double dx = x - 27.5; double dz = z - 27.5;
+                if (dx * dx + dz * dz > 26 * 26) { continue; }
+                for (int y = Top - 4; y <= Top; y = y + 1) { this.b[VxWorld.Idx(x, y, z)] = (byte)(y == Top ? Blk.Grass : (y >= Top - 2 ? Blk.Dirt : Blk.Stone)); }
+            }
+        }
+        for (int z = 0; z < D; z = z + 1) { for (int x = 0; x < W; x = x + 1) { this.FixHeight(x, z); } }
+        this.dirty = true;
+    }
+    bool NearPlot(int x, int z, int rad) {
+        for (int p = 0; p < PlotX.Length; p = p + 1) {
+            if (Math.Abs(x - PlotX[p]) <= rad && Math.Abs(z - PlotZ[p]) <= rad) { return true; }
+        }
+        return Math.Abs(x - SpawnX) <= rad - 2 && Math.Abs(z - SpawnZ) <= rad - 2;
+    }
+    void Flatten(int cx, int cz, int rad) {
+        for (int z = cz - rad; z <= cz + rad; z = z + 1) {
+            for (int x = cx - rad; x <= cx + rad; x = x + 1) {
+                if (!this.In(x, 0, z)) { continue; }
+                int s = this.SurfaceY(x, z);
+                if (s < 0) { continue; }
+                for (int y = Top + 1; y < H; y = y + 1) { this.b[VxWorld.Idx(x, y, z)] = 0; }
+                for (int y = Top - 3; y <= Top; y = y + 1) {
+                    if (this.Get(x, y, z) == 0 || y >= s - 1 || y > Top - 3) {
+                        this.b[VxWorld.Idx(x, y, z)] = (byte)(y == Top ? this.TopBlock() : (y >= Top - 2 ? this.SubBlock() : Blk.Stone));
+                    }
+                }
+            }
+        }
+    }
+    public int SurfaceY(int x, int z) {
+        for (int y = H - 1; y >= 0; y = y - 1) { if (this.Get(x, y, z) != 0) { return y; } }
+        return -1;
+    }
+    void Tree(int x, int y, int z, KRng r) {
+        if (this.biome == 1) {
+            // 棕榈：弯一点的树干 + 十字叶冠
+            int ph = 5 + r.Range(2);
+            for (int k = 0; k < ph; k = k + 1) { this.b[VxWorld.Idx(x, y + k, z)] = (byte)Blk.Log; }
+            int ty = y + ph;
+            this.b[VxWorld.Idx(x, ty, z)] = (byte)Blk.Leaves;
+            for (int d = 1; d <= 2; d = d + 1) {
+                int[] dxs = new int[] { d, -d, 0, 0 }; int[] dzs = new int[] { 0, 0, d, -d };
+                for (int q = 0; q < 4; q = q + 1) { if (this.In(x + dxs[q], ty - (d - 1), z + dzs[q])) { this.b[VxWorld.Idx(x + dxs[q], ty - (d - 1), z + dzs[q])] = (byte)Blk.Leaves; } }
+            }
+            return;
+        }
+        if (this.biome == 2) {
+            // 雪松：锥形
+            int sh = 5 + r.Range(2);
+            for (int k = 0; k < sh; k = k + 1) { this.b[VxWorld.Idx(x, y + k, z)] = (byte)Blk.Log; }
+            for (int dy = 1; dy <= sh; dy = dy + 1) {
+                int rad = dy < 3 ? 2 : (dy < sh - 1 ? 1 : 0);
+                for (int dz = -rad; dz <= rad; dz = dz + 1) { for (int dx = -rad; dx <= rad; dx = dx + 1) {
+                    if (Math.Abs(dx) + Math.Abs(dz) > rad + (rad == 2 ? 1 : 0)) { continue; }
+                    int xx = x + dx; int yy = y + dy + 1; int zz = z + dz;
+                    if (this.In(xx, yy, zz) && this.Get(xx, yy, zz) == 0) { this.b[VxWorld.Idx(xx, yy, zz)] = (byte)((dy % 2 == 0 && rad > 0) ? Blk.Snow : Blk.Leaves); }
+                } }
+            }
+            return;
+        }
+        int leaf = this.biome == 3 ? Blk.Blossom : Blk.Leaves;
+        int h = 4 + r.Range(2);
+        for (int k = 0; k < h; k = k + 1) { this.b[VxWorld.Idx(x, y + k, z)] = (byte)Blk.Log; }
+        int ly = y + h - 2;
+        for (int dy = 0; dy <= 3; dy = dy + 1) {
+            int rad = dy < 2 ? 2 : 1;
+            for (int dz = -rad; dz <= rad; dz = dz + 1) {
+                for (int dx = -rad; dx <= rad; dx = dx + 1) {
+                    if (Math.Abs(dx) == rad && Math.Abs(dz) == rad && (dy == 1 || r.Range(100) < 60)) { continue; }
+                    int xx = x + dx; int yy = ly + dy; int zz = z + dz;
+                    if (!this.In(xx, yy, zz)) { continue; }
+                    if (this.Get(xx, yy, zz) == 0) { this.b[VxWorld.Idx(xx, yy, zz)] = (byte)leaf; }
+                }
+            }
+        }
+    }
+
+    // ---------- 可见方块 ----------
+    public void Rebuild() {
+        if (!this.dirty) { return; }
+        this.dirty = false;
+        this.visible.Clear();
+        List<int>[] per = new List<int>[Blk.Count];
+        for (int t = 0; t < Blk.Count; t = t + 1) { per[t] = new List<int>(); }
+        for (int y = 0; y < H; y = y + 1) {
+            for (int z = 0; z < D; z = z + 1) {
+                for (int x = 0; x < W; x = x + 1) {
+                    int i = VxWorld.Idx(x, y, z);
+                    int v = (int)this.b[i];
+                    if (v == 0) { continue; }
+                    if (this.Exposed(x, y, z)) { per[v].Add(i); }
+                }
+            }
+        }
+        // 不透明在前，玻璃最后
+        for (int t = 1; t < Blk.Count; t = t + 1) {
+            if (Blk.Translucent(t)) { continue; }
+            for (int k = 0; k < per[t].Count; k = k + 1) { this.visible.Add(per[t][k]); }
+        }
+        this.glassFrom = this.visible.Count;
+        for (int k = 0; k < per[Blk.Glass].Count; k = k + 1) { this.visible.Add(per[Blk.Glass][k]); }
+        for (int k = 0; k < per[Blk.Ice].Count; k = k + 1) { this.visible.Add(per[Blk.Ice][k]); }
+    }
+    public int glassFrom;
+    bool Exposed(int x, int y, int z) {
+        return Blk.Clear(this.Get(x + 1, y, z)) || Blk.Clear(this.Get(x - 1, y, z)) || Blk.Clear(this.Get(x, y + 1, z))
+            || Blk.Clear(this.Get(x, y - 1, z)) || Blk.Clear(this.Get(x, y, z + 1)) || Blk.Clear(this.Get(x, y, z - 1))
+            || x == 0 || z == 0 || x == W - 1 || z == D - 1 || y == 0;
+    }
+    // 天光：被头顶方块遮住的按深度变暗
+    public double Light(int x, int y, int z) {
+        int h = this.height[z * W + x];
+        if (y >= h) { return 1.0; }
+        double l = 0.78 - 0.05 * (h - y);
+        if (l < 0.45) { l = 0.45; }
+        return l;
+    }
+
+    // ---------- 射线拾取（DDA） ----------
+    public int hx; public int hy; public int hz;   // 命中方块
+    public int nx; public int ny; public int nz;   // 命中面法线（放置位置 = 命中 + 法线）
+    public double hitDist;
+    public bool Raycast(double ox, double oy, double oz, double dx, double dy, double dz, double maxD) {
+        int x = (int)Math.Floor(ox); int y = (int)Math.Floor(oy); int z = (int)Math.Floor(oz);
+        int sx = dx > 0 ? 1 : -1; int sy = dy > 0 ? 1 : -1; int sz = dz > 0 ? 1 : -1;
+        double tdx = Math.Abs(dx) < 1e-9 ? 1e9 : Math.Abs(1.0 / dx);
+        double tdy = Math.Abs(dy) < 1e-9 ? 1e9 : Math.Abs(1.0 / dy);
+        double tdz = Math.Abs(dz) < 1e-9 ? 1e9 : Math.Abs(1.0 / dz);
+        double tmx = Math.Abs(dx) < 1e-9 ? 1e9 : ((dx > 0 ? (x + 1 - ox) : (ox - x)) * tdx);
+        double tmy = Math.Abs(dy) < 1e-9 ? 1e9 : ((dy > 0 ? (y + 1 - oy) : (oy - y)) * tdy);
+        double tmz = Math.Abs(dz) < 1e-9 ? 1e9 : ((dz > 0 ? (z + 1 - oz) : (oz - z)) * tdz);
+        int fx = 0; int fy = 0; int fz = 0;
+        double t = 0;
+        for (int step = 0; step < 400; step = step + 1) {
+            if (this.In(x, y, z) && this.Get(x, y, z) != 0) {
+                this.hx = x; this.hy = y; this.hz = z; this.nx = fx; this.ny = fy; this.nz = fz; this.hitDist = t;
+                return true;
+            }
+            if (tmx < tmy && tmx < tmz) { t = tmx; x = x + sx; tmx = tmx + tdx; fx = -sx; fy = 0; fz = 0; }
+            else if (tmy < tmz) { t = tmy; y = y + sy; tmy = tmy + tdy; fx = 0; fy = -sy; fz = 0; }
+            else { t = tmz; z = z + sz; tmz = tmz + tdz; fx = 0; fy = 0; fz = -sz; }
+            if (t > maxD) { return false; }
+        }
+        return false;
+    }
+
+    // ---------- 碰撞 ----------
+    public bool BoxHit(double x0, double y0, double z0, double x1, double y1, double z1) {
+        int ax = (int)Math.Floor(x0); int bx = (int)Math.Floor(x1 - 1e-6);
+        int ay = (int)Math.Floor(y0); int by = (int)Math.Floor(y1 - 1e-6);
+        int az = (int)Math.Floor(z0); int bz = (int)Math.Floor(z1 - 1e-6);
+        for (int y = ay; y <= by; y = y + 1) {
+            for (int z = az; z <= bz; z = z + 1) {
+                for (int x = ax; x <= bx; x = x + 1) {
+                    if (this.Get(x, y, z) != 0) { return true; }
+                }
+            }
+        }
+        return false;
+    }
+
+    // ---------- 魅力评分：统计地表以上的人造方块 ----------
+    public int Charm(int doneHere) {
+        int score = doneHere * 60;
+        int[] cnt = new int[Blk.Count];
+        for (int y = Top + 1; y < H; y = y + 1) {
+            for (int z = 0; z < D; z = z + 1) {
+                for (int x = 0; x < W; x = x + 1) {
+                    int v = (int)this.b[VxWorld.Idx(x, y, z)];
+                    if (v > 0) { cnt[v] = cnt[v] + 1; }
+                }
+            }
+        }
+        int kinds = 0;
+        for (int t = 1; t < Blk.Count; t = t + 1) {
+            if (Blk.Decor[t] > 0 && cnt[t] > 0) { kinds = kinds + 1; score = score + Math.Min(cnt[t], 60) * Blk.Decor[t]; }
+        }
+        score = score + kinds * 25 + Math.Min(cnt[Blk.Flower], 40) * 2;
+        return score;
+    }
+    public static int CharmStars(int score) { return score >= 1400 ? 5 : (score >= 900 ? 4 : (score >= 500 ? 3 : (score >= 200 ? 2 : (score >= 60 ? 1 : 0)))); }
+
+    // ---------- 存读档 ----------
+    public void SaveTo(string path) {
+        try { File.WriteAllBytes(path, this.b); } catch (Exception e) { Console.WriteLine("world save failed: " + e.Message); }
+    }
+    public bool LoadFrom(string path) {
+        try {
+            if (!File.Exists(path)) { return false; }
+            byte[] d = File.ReadAllBytes(path);
+            if (d == null || d.Length != this.b.Length) { return false; }
+            for (int i = 0; i < d.Length; i = i + 1) { this.b[i] = d[i]; }
+            for (int z = 0; z < D; z = z + 1) { for (int x = 0; x < W; x = x + 1) { this.FixHeight(x, z); } }
+            this.dirty = true;
+            return true;
+        } catch (Exception e) { return false; }
+    }
+}

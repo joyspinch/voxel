@@ -1,0 +1,625 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Gui;
+using Game.Foundation.Gui;
+using Kit;
+
+// 界面：HUD、委托簿、工作台、码头、成就、设置、说明、暂停、标题；冒烟、经济验证、截图巡检。
+public partial class VxApp {
+    void PanelBox(double x, double y, double w, double h, double r) {
+        G.Shadow(x, y + 3, w, h, r, 12, 0x60000000);
+        G.RGrad(x, y, w, h, r, 0xEEFFF8EC, 0xEEF2E6D0);
+        G.RStroke(x, y, w, h, r, 0xFF8A6A44, 1.5);
+        G.RStroke(x + 4, y + 4, w - 8, h - 8, r - 3, 0x30B08A5A, 1);
+    }
+    bool Btn(double x, double y, double w, double h, string label, int col, bool enabled, double fs) {
+        bool hov = enabled && Ui.Hit(x, y, w, h);
+        bool press = hov && Ui.clicked;
+        int top = enabled ? col : 0xFFB0A898;
+        double lift = hov ? 2 : 0;
+        if (press) { lift = -2; }
+        G.RRect(x, y + 4, w, h, 10, G.Lerp(top, 0xFF000000, 0.45));
+        G.RGrad(x, y - lift, w, h, 10, hov ? G.Lerp(top, 0xFFFFFFFF, 0.15) : top, G.Lerp(top, 0xFF000000, 0.18));
+        G.RStroke(x + 2, y - lift + 2, w - 4, h - 4, 8, hov ? 0x90FFFFFF : 0x50FFFFFF, 1);
+        G.TextC(x + w / 2 + 1, y - lift + h / 2 + 2, label, 0x50000000, fs, true);
+        G.TextC(x + w / 2, y - lift + h / 2, label, enabled ? 0xFFFFFFFF : 0xFFEFE8DA, fs, true);
+        if (press) { Ui.clicked = false; this.lDown = false; Kit.Sfx.Button(); return true; }
+        return false;
+    }
+    static string Fmt(double s) {
+        int t = (int)s;
+        return Convert.ToString(t / 60) + ":" + (t % 60 < 10 ? "0" : "") + Convert.ToString(t % 60);
+    }
+    void Stars(double x, double cy, int n, double r) {
+        for (int i = 0; i < 3; i = i + 1) { this.Star(x + i * r * 2.6, cy, r, i < n ? 0xFFFFC107 : 0x40000000); }
+    }
+    void Star(double cx, double cy, double r, int col) {
+        for (int k = 0; k < 5; k = k + 1) {
+            double a0 = -Math.PI / 2 + k * Math.PI * 2 / 5;
+            G.Line(cx, cy, cx + Math.Cos(a0) * r, cy + Math.Sin(a0) * r, col, r * 0.55);
+        }
+        G.Circle(cx, cy, r * 0.5, col);
+    }
+    void Bar(double x, double y, double w, double h, double f, int col) {
+        G.RRect(x, y, w, h, h / 2, 0x30000000);
+        if (f > 0) { G.RRect(x, y, Math.Max(h, w * Math.Min(1.0, f)), h, h / 2, col); }
+    }
+    string ClockText() {
+        double t = this.meta.dayT;
+        int hours = (int)(((t * 24) + 6) % 24);
+        int mins = (int)((t * 24 * 60) % 60);
+        return (hours < 10 ? "0" : "") + Convert.ToString(hours) + ":" + (mins < 10 ? "0" : "") + Convert.ToString(mins);
+    }
+
+    // ---------------- HUD ----------------
+    void DrawHud() {
+        int ap = this.ActivePlan();
+        if (ap >= 0) {
+            VxPlan p = this.plans[ap];
+            double x = 20; double y = 20; double w = 340;
+            int types = 0;
+            for (int t = 1; t < Blk.Count; t = t + 1) { if (p.Total(t) > 0) { types = types + 1; } }
+            double h = 150 + types * 28;
+            this.PanelBox(x, y, w, h, 14);
+            G.Text(x + 16, y + 12, VxWorld.BiomeNames[this.meta.island] + " · 委托 " + Convert.ToString(ap % 6 + 1) + "/6 · " + p.client, 0xFF8A6A44, 13, false);
+            G.Text(x + 16, y + 32, p.name, 0xFF3A2A18, 24, true);
+            int done = p.Done(this.world); int tot = p.Count();
+            this.Bar(x + 16, y + 70, w - 32, 14, (double)done / Math.Max(1, tot), 0xFF4CAF50);
+            G.TextR(x + w - 16, y + 100, Convert.ToString(done) + " / " + Convert.ToString(tot) + " 格", 0xFF3A2A18, 15, true);
+            int st = this.meta.planTime <= p.par ? 3 : (this.meta.planTime <= p.par * 2 ? 2 : 1);
+            G.TextL(x + 16, y + 100, "用时 " + VxApp.Fmt(this.meta.planTime), 0xFF5A4630, 15, false);
+            this.Stars(x + 150, y + 100, st, 8);
+            double yy = y + 122;
+            for (int t = 1; t < Blk.Count; t = t + 1) {
+                int total = p.Total(t);
+                if (total == 0) { continue; }
+                int need = p.Need(this.world, t);
+                VxTex.Icon(x + 30, yy + 12, 10, t, 1.0);
+                bool enough = this.Inv(t) >= need;
+                G.TextL(x + 50, yy + 12, Blk.Names[t], 0xFF3A2A18, 14, false);
+                string s = need == 0 ? "完成" : ("还需 " + Convert.ToString(need) + "   背包 " + Convert.ToString(this.Inv(t)));
+                G.TextR(x + w - 16, yy + 12, s, need == 0 ? 0xFF2E7D32 : (enough ? 0xFF3A2A18 : 0xFFC62828), 13, need > 0 && !enough);
+                yy = yy + 28;
+            }
+            double bx = VxWorld.PlotX[p.plot] + 0.5; double bz = VxWorld.PlotZ[p.plot] + 0.5;
+            double dx = bx - this.px; double dz = bz - this.pz;
+            double dist = Math.Sqrt(dx * dx + dz * dz);
+            if (dist > 9 && Cam.Project(bx, VxWorld.Top + 3, bz) && Cam.sx > 0 && Cam.sx < 1280 && Cam.sy > 0 && Cam.sy < 720) {
+                G.RRect(Cam.sx - 60, Cam.sy - 16, 120, 30, 15, 0xC0203040);
+                G.TextC(Cam.sx, Cam.sy - 1, "工地 " + Convert.ToString((int)dist) + " 格", 0xFFBFF5FF, 14, true);
+            }
+        } else {
+            this.PanelBox(20, 20, 340, 92, 14);
+            if (this.creative) {
+                G.Text(36, 32, "创造平台", 0xFF3A2A18, 22, true);
+                G.Text(36, 66, "材料无限 · 秒挖 · 按住空格飞行", 0xFF5A4630, 14, false);
+            } else {
+                G.Text(36, 32, VxWorld.BiomeNames[this.meta.island] + "已落成", 0xFF3A2A18, 22, true);
+                G.Text(36, 66, this.meta.island < 3 ? "按 P 去码头，乘飞艇前往下一座岛" : "四座浮岛全部落成 · 自由建造中", 0xFF5A4630, 14, false);
+            }
+        }
+        // 右上：时钟 / 魅力 / 每日
+        this.PanelBox(1280 - 270, 20, 250, 128, 14);
+        bool night = this.IsNight();
+        G.Circle(1280 - 246, 44, 10, night ? 0xFFDCE6FF : 0xFFFFC83D);
+        if (night) { G.Circle(1280 - 241, 40, 9, 0xFFF2E6D0); }
+        G.TextL(1280 - 228, 44, this.ClockText() + (night ? " 夜" : " 昼"), 0xFF3A2A18, 15, true);
+        G.TextR(1280 - 34, 44, "★ " + Convert.ToString(this.meta.StarSum()) + " · 委托 " + Convert.ToString(this.meta.DoneCount()) + "/24", 0xFF5A4630, 13, true);
+        G.TextL(1280 - 254, 74, "岛屿魅力", 0xFF8A6A44, 13, false);
+        for (int i = 0; i < 5; i = i + 1) { this.Star(1280 - 180 + i * 20, 74, 7, i < this.charmStars ? 0xFFFFC107 : 0x30000000); }
+        G.TextR(1280 - 34, 74, Convert.ToString(this.charm), 0xFF8A6A44, 12, false);
+        bool dok = this.meta.DailyClaimed();
+        G.TextL(1280 - 254, 102, "每日：" + this.meta.DailyText(), dok ? 0xFF2E7D32 : 0xFF3A2A18, 12, true);
+        this.Bar(1280 - 254, 118, 160, 8, dok ? 1.0 : (double)this.meta.DailyProgress() / this.meta.DailyTarget(), dok ? 0xFF4CAF50 : 0xFFFFA000);
+        G.TextR(1280 - 34, 122, dok ? "已完成" : Convert.ToString(this.meta.DailyProgress()) + "/" + Convert.ToString(this.meta.DailyTarget()), 0xFF8A6A44, 12, false);
+        // 背包栏（20 格）
+        int n = VxApp.HotOrder.Length;
+        double slot = 50; double bw = n * slot + 16;
+        double bx0 = 640 - bw / 2; double by0 = 720 - 80;
+        G.Shadow(bx0, by0 + 3, bw, 66, 14, 12, 0x60000000);
+        G.RRect(bx0, by0, bw, 66, 14, 0xD8302418);
+        for (int i = 0; i < n; i = i + 1) {
+            int t = VxApp.HotOrder[i];
+            double sx = bx0 + 8 + i * slot;
+            bool cur = t == this.sel;
+            G.RRect(sx + 2, by0 + 7, slot - 4, slot - 4, 8, cur ? 0xFFFFE08A : 0x40FFFFFF);
+            int have = this.Inv(t);
+            VxTex.Icon(sx + slot / 2, by0 + 7 + (slot - 4) / 2, 16, t, have > 0 ? 1.0 : 0.4);
+            if (have <= 0) { G.RRect(sx + 4, by0 + 9, slot - 8, slot - 8, 7, 0x90302418); }
+            G.TextR(sx + slot - 6, by0 + 46, this.creative ? "∞" : Convert.ToString(have), 0xFFFFFFFF, 12, true);
+            if (i < 10) { G.Text(sx + 6, by0 + 8, i < 9 ? Convert.ToString(i + 1) : "0", 0xA0FFFFFF, 10, false); }
+            if (Ui.Click(sx, by0 + 6, slot, slot)) { this.Select(t); }
+        }
+        G.TextC(640, by0 - 14, Blk.Names[this.sel] + (this.Inv(this.sel) > 0 ? "" : "（没有了）") + "   [ , . 切换 ]", 0xFFFFFFFF, 15, true);
+        if (this.rDown && this.hasTarget && this.mineT > 0) {
+            double f = Math.Min(1.0, this.mineT / Math.Max(0.05, this.creative ? 0.08 : Blk.Hard[this.world.Get(this.tx, this.ty, this.tz)]));
+            G.Arc(this.mx + 22, this.my + 22, 9, 14, -90, -90 + (int)(360 * f), 0xFFFFFFFF);
+        }
+        // 岛民对话气泡
+        for (int i = 0; i < this.npcs.Count; i = i + 1) {
+            VxNpc nn = this.npcs[i];
+            double dx = nn.x - this.px; double dz = nn.z - this.pz;
+            double d2 = dx * dx + dz * dz;
+            if (d2 > 100) { continue; }
+            if (!Cam.Project(nn.x, nn.y + 2.2, nn.z)) { continue; }
+            string line = nn.name;
+            if (d2 < 9) {
+                int st2 = this.meta.stars[nn.plan];
+                int ap2 = this.ActivePlan();
+                if (st2 > 0) { line = nn.name + "：谢谢你建的" + this.plans[nn.plan].name + "！"; }
+                else if (ap2 == nn.plan) { line = nn.name + "：拜托啦，" + this.plans[nn.plan].name + "就照蓝图建～"; }
+                else { line = nn.name + "：等你忙完手头的委托再来找我吧"; }
+            }
+            double tw = G.Measure(line, 13) + 20;
+            G.RRect(Cam.sx - tw / 2, Cam.sy - 14, tw, 26, 13, d2 < 9 ? 0xF0FFFFFF : 0xB0203040);
+            G.TextC(Cam.sx, Cam.sy - 1, line, d2 < 9 ? 0xFF3A2A18 : 0xFFFFFFFF, 13, d2 < 9);
+        }
+        if (!this.meta.tutorialDone && this.meta.island == 0 && this.screen == SPlay) { this.DrawTutorial(); }
+        else if (this.screen == SPlay && this.meta.hints && this.creative) {
+            G.RRect(640 - 300, 720 - 134, 600, 30, 15, 0xA0203040);
+            G.TextC(640, 720 - 119, "创造平台：空格上升 · 左键放置 · 右键秒挖 · P 返回码头", 0xFFFFFFFF, 14, false);
+        }
+        if (this.toastT > 0 && this.toast != null) {
+            double a = Math.Min(1.0, this.toastT * 2);
+            double tw = G.Measure(this.toast, 18) + 40;
+            G.RRect(640 - tw / 2, 160, tw, 40, 20, G.A(0xD0203040, a));
+            G.TextC(640, 180, this.toast, G.A(this.toastCol, a), 18, true);
+        }
+        if (this.celebrateT > 0) { this.DrawCelebrate(); }
+    }
+
+    void DrawTutorial() {
+        int s = Math.Min(this.meta.tutStep, VxApp.TutText.Length - 1);
+        double y = 720 - 176;
+        G.Shadow(640 - 330, y, 660, 76, 16, 12, 0x60000000);
+        G.RRect(640 - 330, y, 660, 76, 16, 0xE8203040);
+        G.RRect(640 - 330, y, 660, 5, 3, 0xFF7CFF8A);
+        G.Text(640 - 312, y + 12, "新手引导  " + Convert.ToString(Math.Min(s + 1, 7)) + " / 7", 0xFF9FE3B0, 13, true);
+        for (int i = 0; i < 7; i = i + 1) { G.Circle(640 + 200 + i * 16, y + 20, 5, i < s ? 0xFF4CAF50 : (i == s ? 0xFFFFD54F : 0x40FFFFFF)); }
+        double pulse = 0.85 + 0.15 * Math.Sin(this.time * 5);
+        G.TextC(640, y + 50, VxApp.TutText[s], G.A(0xFFFFFFFF, pulse), 19, true);
+    }
+
+    void DrawCelebrate() {
+        double t = 4.5 - this.celebrateT;
+        double a = Math.Min(1.0, Math.Min(t * 3, this.celebrateT * 2));
+        double s = Ease.OutBack(Math.Min(1.0, t * 2.5));
+        G.Shadow(640 - 270, 222, 540, 216, 20, 16, G.A(0x60000000, a));
+        G.RRect(640 - 270, 222, 540, 216, 20, G.A(0xF2FFF8EC, a));
+        G.RStroke(640 - 270, 222, 540, 216, 20, G.A(0xFF8A6A44, a), 2);
+        G.TextC(640, 258, "委托完成！", G.A(0xFF8A6A44, a), 18, true);
+        G.TextC(640, 300, this.celebrateName, G.A(0xFF3A2A18, a), 34 * Math.Max(0.3, s), true);
+        for (int i = 0; i < 3; i = i + 1) {
+            double pop = Ease.OutBack(Math.Min(1.0, Math.Max(0.0, t * 3 - 0.6 - i * 0.35)));
+            this.Star(640 - 50 + i * 50, 350, 16 * pop, i < this.celebrateStars ? G.A(0xFFFFC107, a) : G.A(0x40000000, a));
+        }
+        string sub = this.celebrateUnlock;
+        if (this.ActivePlan() < 0 && this.meta.island == 3) { sub = "四座浮岛全部落成！继续自由建造吧"; }
+        if (sub != null && sub != "") { G.TextC(640, 392, sub, G.A(0xFF2E7D32, a), 15, true); }
+        if (this.celebrateStars < 3) { G.TextC(640, 418, "用时更短能拿三星：先备齐材料再开工", G.A(0xFF8A6A44, a), 13, false); }
+    }
+
+    void DrawBoard() {
+        Ui.Dim(0.35);
+        this.PanelBox(170, 40, 940, 640, 20);
+        int isl = Math.Min(3, this.meta.island);
+        G.TextC(640, 78, VxWorld.BiomeNames[isl] + " · 委托簿", 0xFF3A2A18, 30, true);
+        G.TextC(640, 112, "完成一项解锁下一项；三星用时内完成得三星。奖励材料直接放进背包。", 0xFF5A4630, 14, false);
+        int ap = this.ActivePlan();
+        for (int k = 0; k < 6; k = k + 1) {
+            int i = isl * 6 + k;
+            VxPlan p = this.plans[i];
+            double x = 200 + (k % 2) * 445; double y = 136 + (k / 2) * 148;
+            bool done = this.meta.stars[i] > 0; bool cur = i == ap; bool locked = !done && !cur;
+            G.RRect(x, y, 430, 136, 12, cur ? 0xFFFFF3C4 : (done ? 0xFFE8F5E9 : 0xFFEDE6DA));
+            G.RStroke(x, y, 430, 136, 12, cur ? 0xFFF0A030 : 0x40000000, cur ? 2 : 1);
+            G.Text(x + 14, y + 10, Convert.ToString(k + 1) + ". " + p.name, locked ? 0xFF9A8E7E : 0xFF3A2A18, 20, true);
+            G.TextR(x + 416, y + 22, p.client, 0xFF8A6A44, 13, false);
+            if (locked) { G.TextWrap(x + 14, y + 44, 400, "完成上一项委托后解锁", 0xFF9A8E7E, 14, 20); }
+            else { G.TextWrap(x + 14, y + 44, 400, p.brief, 0xFF5A4630, 13, 19); }
+            if (done) { this.Stars(x + 20, y + 116, this.meta.stars[i], 8); G.Text(x + 90, y + 106, "已完成", 0xFF2E7D32, 14, true); }
+            else if (cur) { G.Text(x + 14, y + 106, "进行中 · 三星 " + VxApp.Fmt(p.par) + " · " + Convert.ToString(p.Count()) + " 格", 0xFFB26A00, 14, true); }
+        }
+        if (this.Btn(540, 600, 200, 46, "回到浮岛", 0xFF4CAF50, true, 18)) { this.Go(SPlay); }
+        if (this.Btn(760, 600, 160, 46, "码头 (P)", 0xFF607D8B, true, 16)) { this.Go(SDock); }
+    }
+
+    void DrawCraft() {
+        Ui.Dim(0.35);
+        this.PanelBox(150, 50, 980, 620, 20);
+        G.TextC(640, 88, "工作台", 0xFF3A2A18, 30, true);
+        G.TextC(640, 120, "把挖来的原料加工成建材（配方随委托进度解锁）", 0xFF5A4630, 14, false);
+        int done = this.meta.DoneCount();
+        for (int i = 0; i < this.recipes.Count; i = i + 1) {
+            VxRecipe rc = this.recipes[i];
+            double x = 176 + (i % 2) * 470; double y = 146 + (i / 2) * 84;
+            bool un = done >= rc.needPlan || this.creative;
+            G.RRect(x, y, 456, 72, 12, un ? 0xFFF7EFE0 : 0xFFE6DED0);
+            VxTex.Icon(x + 32, y + 36, 16, rc.inA, un ? 1.0 : 0.4);
+            G.TextL(x + 54, y + 36, "×" + Convert.ToString(rc.nA), 0xFF3A2A18, 15, true);
+            double xx = x + 82;
+            if (rc.inB > 0) {
+                G.TextL(xx, y + 36, "+", 0xFF8A6A44, 18, true);
+                VxTex.Icon(xx + 30, y + 36, 16, rc.inB, un ? 1.0 : 0.4);
+                G.TextL(xx + 52, y + 36, "×" + Convert.ToString(rc.nB), 0xFF3A2A18, 15, true);
+                xx = xx + 82;
+            }
+            G.TextL(xx + 2, y + 36, "→", 0xFF8A6A44, 20, true);
+            VxTex.Icon(xx + 44, y + 36, 16, rc.outT, un ? 1.0 : 0.4);
+            G.TextL(xx + 66, y + 28, Blk.Names[rc.outT] + " ×" + Convert.ToString(rc.outN), 0xFF3A2A18, 14, true);
+            G.TextL(xx + 66, y + 48, "背包 " + Convert.ToString(this.Inv(rc.outT)), 0xFF8A6A44, 12, false);
+            if (!un) { G.TextR(x + 444, y + 36, "完成 " + Convert.ToString(rc.needPlan) + " 项委托解锁", 0xFF9A8E7E, 12, false); continue; }
+            bool can = this.meta.inv[rc.inA] >= rc.nA && (rc.inB == 0 || this.meta.inv[rc.inB] >= rc.nB);
+            if (this.Btn(x + 300, y + 16, 66, 38, "合成", 0xFF8D6E63, can, 14)) { this.Craft(rc, 1); }
+            if (this.Btn(x + 374, y + 16, 66, 38, "×5", 0xFF8D6E63, can, 14)) { this.Craft(rc, 5); }
+        }
+        if (this.Btn(540, 600, 200, 46, "完成", 0xFF4CAF50, true, 18)) { this.Go(SPlay); }
+    }
+
+    void DrawDock() {
+        Ui.Dim(0.4);
+        this.PanelBox(140, 60, 1000, 600, 20);
+        G.TextC(640, 100, "飞艇码头", 0xFF3A2A18, 30, true);
+        G.TextC(640, 134, "完成一座岛的全部委托，下一座岛就会开放。背包跟着你走。", 0xFF5A4630, 14, false);
+        string[] desc = new string[] { "云海里的第一座小岛：草地、原木、沙滩和藏在地底的晶矿。", "金色沙洲：砂岩、棕榈和稀少的花，适合造集市与客栈。", "常年积雪：雪块、冰湖和雪松，晚上的冰灯最好看。", "樱花盛开：粉色树冠、遍地花丛，最后的神社在这里。", "无限材料、秒挖、可以飞——随心搭你想搭的东西。" };
+        int[] cols = new int[] { 0xFF5DAA3C, 0xFFE2C070, 0xFFB8D8F0, 0xFFF4A6C8, 0xFF9575CD };
+        for (int i = 0; i < 5; i = i + 1) {
+            double x = 170 + (i % 3) * 320; double y = 162 + (i / 3) * 232;
+            bool un = this.meta.IslandUnlocked(i);
+            bool here = i == this.meta.island;
+            G.RRect(x, y, 300, 216, 14, un ? 0xFFF7EFE0 : 0xFFE6DED0);
+            if (here) { G.RStroke(x, y, 300, 216, 14, 0xFFF0A030, 3); }
+            G.RRect(x + 14, y + 14, 60, 60, 10, un ? cols[i] : 0xFFB0A898);
+            G.RRect(x + 14, y + 54, 60, 20, 6, G.Lerp(un ? cols[i] : 0xFFB0A898, 0xFF000000, 0.35));
+            G.Text(x + 88, y + 16, VxWorld.BiomeNames[i], un ? 0xFF3A2A18 : 0xFF9A8E7E, 20, true);
+            if (i < 4) {
+                int d = this.meta.DoneOn(i);
+                G.Text(x + 88, y + 46, "委托 " + Convert.ToString(d) + "/6", 0xFF8A6A44, 14, false);
+                this.Bar(x + 88, y + 68, 190, 8, d / 6.0, 0xFF4CAF50);
+            }
+            G.TextWrap(x + 16, y + 92, 268, un ? desc[i] : (i == 4 ? "在草岛完成 3 份委托后开放" : "完成上一座岛的全部委托后开放"), un ? 0xFF5A4630 : 0xFF9A8E7E, 13, 19);
+            if (this.Btn(x + 70, y + 160, 160, 42, here ? "就在这里" : (un ? "出发" : "未开放"), 0xFF4CAF50, un && !here, 16)) {
+                this.EnterIsland(i, true); this.Go(SPlay);
+            }
+        }
+        if (this.Btn(1140 - 340, 160 + 232 + 160, 160, 42, "返回", 0xFF607D8B, true, 16)) { this.Go(SPlay); }
+    }
+
+    void DrawPause() {
+        Ui.Dim(0.45);
+        this.PanelBox(440, 110, 400, 500, 20);
+        G.TextC(640, 152, "暂停", 0xFF3A2A18, 32, true);
+        G.TextC(640, 186, "进度已自动保存", 0xFF5A4630, 13, false);
+        if (this.Btn(500, 210, 280, 50, "继续建造", 0xFF4CAF50, true, 18)) { this.Go(SPlay); }
+        if (this.Btn(500, 270, 280, 50, "飞艇码头", 0xFF5C8DC0, true, 18)) { this.Go(SDock); }
+        if (this.Btn(500, 330, 135, 46, "成就", 0xFFB0802A, true, 16)) { this.settingsBack = SPause; this.Go(SAch); }
+        if (this.Btn(645, 330, 135, 46, "设置", 0xFF8D6E63, true, 16)) { this.settingsBack = SPause; this.Go(SSettings); }
+        if (this.Btn(500, 386, 280, 46, "操作说明", 0xFF8D6E63, true, 16)) { this.Go(SHelp); }
+        double qy = 442;
+        if (!this.meta.tutorialDone) { if (this.Btn(500, 442, 280, 42, "跳过新手引导", 0xFF9E9E9E, true, 15)) { this.meta.tutorialDone = true; this.meta.Save(); this.Go(SPlay); } qy = 494; }
+        if (this.Btn(500, qy, 280, 46, "保存并回到标题", 0xFF607D8B, true, 16)) { this.SaveGame(); this.Go(STitle); }
+        G.TextC(640, 568, "放置 " + Convert.ToString(this.meta.Stat("placed")) + " · 挖掘 " + Convert.ToString(this.meta.Stat("mined")) + " · 合成 " + Convert.ToString(this.meta.Stat("crafts")) + " · 游玩 " + VxApp.Fmt(this.meta.Stat("playSec")), 0xFF8A6A44, 12, false);
+    }
+
+    void DrawHelp() {
+        Ui.Dim(0.45);
+        this.PanelBox(220, 40, 840, 640, 20);
+        G.TextC(640, 78, "操作说明", 0xFF3A2A18, 30, true);
+        string[] rows = new string[] {
+            "W A S D", "移动（相对镜头），Shift 奔跑；撞到一格高的台阶自动跳上",
+            "空格", "跳跃（创造平台：按住上升）",
+            "鼠标左键", "在指向的面上放置当前材料（按住连续放）",
+            "鼠标右键", "按住挖掘，挖下的方块进背包",
+            "1-9 0  /  , .", "切换材料，也可以直接点背包栏",
+            "F", "瞄准全息蓝图格时，自动选中它需要的材料",
+            "Q E · R T · Z X", "镜头转向 · 俯仰 · 远近（被挡住会自动抬高）",
+            "Tab / C / P", "委托簿 / 工作台 / 飞艇码头",
+            "Esc / M", "暂停 / 静音" };
+        for (int i = 0; i < rows.Length / 2; i = i + 1) {
+            double y = 108 + i * 46;
+            G.RRect(250, y, 170, 36, 8, 0xFF8D6E63);
+            G.TextC(335, y + 18, rows[i * 2], 0xFFFFFFFF, 14, true);
+            G.TextWrap(436, y + 8, 590, rows[i * 2 + 1], 0xFF3A2A18, 14, 20);
+        }
+        G.TextWrap(250, 530, 780, "玩法：照着发光的全息蓝图一格格放对方块（位置和材料都要对，放错的格子会泛红）。缺材料就挖：树上有原木，岛边有沙子，晶矿在石堆顶上和岛底石层里。完成委托得星星与奖励，完成一座岛去码头乘飞艇前往下一座。夜里放的灯会发光，岛上建得越漂亮「魅力」越高。", 0xFF5A4630, 13, 19);
+        if (this.Btn(540, 620, 200, 44, "知道了", 0xFF4CAF50, true, 17)) { if (this.screen == STitle) { } this.Go(this.hasSave && this.screen != STitle ? SPlay : SPlay); }
+    }
+
+    void DrawAch() {
+        Ui.Dim(0.45);
+        this.PanelBox(60, 30, 1160, 660, 20);
+        G.TextC(640, 66, "成就  " + Convert.ToString(this.meta.AchCount()) + " / " + Convert.ToString(VxAch.Count), 0xFF3A2A18, 28, true);
+        for (int i = 0; i < VxAch.Count; i = i + 1) {
+            double x = 84 + (i % 4) * 280; double y = 100 + (i / 4) * 86;
+            bool done = this.meta.AchDone(i);
+            int prog = Math.Min(this.meta.AchProgress(i), VxAch.Targets[i]);
+            G.RRect(x, y, 266, 78, 12, done ? 0xFFFFF0C0 : 0xFFEDE6DA);
+            if (done) { G.RStroke(x, y, 266, 78, 12, 0xFFF0A030, 1.5); }
+            G.Circle(x + 30, y + 39, 18, done ? 0xFFFFC107 : 0x30000000);
+            G.TextC(x + 30, y + 39, done ? "★" : Convert.ToString(i + 1), done ? 0xFF5A3A10 : 0xFF8A6A44, done ? 20 : 13, true);
+            G.Text(x + 58, y + 8, VxAch.Names[i], 0xFF3A2A18, 15, true);
+            G.Text(x + 58, y + 30, VxAch.Descs[i], 0xFF8A6A44, 12, false);
+            this.Bar(x + 58, y + 56, 150, 8, (double)prog / VxAch.Targets[i], done ? 0xFFFFA000 : 0xFF4CAF50);
+            G.TextL(x + 214, y + 60, Convert.ToString(prog) + "/" + Convert.ToString(VxAch.Targets[i]), 0xFF8A6A44, 11, false);
+        }
+        if (this.Btn(540, 626, 200, 44, "返回", 0xFF607D8B, true, 17)) { this.achOpenFromTitle = false; if (this.screen == STitle) { } else { this.Go(this.settingsBack == SPause ? SPause : SPlay); } }
+    }
+
+    void DrawSettings() {
+        Ui.Dim(0.5);
+        this.PanelBox(340, 70, 600, 580, 20);
+        G.TextC(640, 108, "设置", 0xFF3A2A18, 30, true);
+        string[] names = new string[] { "音乐音量", "音效音量", "昼夜交替", "操作提示" };
+        for (int i = 0; i < 4; i = i + 1) {
+            double y = 146 + i * 70;
+            G.RRect(370, y, 540, 58, 12, 0xFFF7EFE0);
+            G.TextL(394, y + 29, names[i], 0xFF3A2A18, 17, true);
+            if (i <= 1) {
+                int v = i == 0 ? this.meta.musicVol : this.meta.sfxVol;
+                for (int b = 0; b < 10; b = b + 1) { G.RRect(640 + b * 14, y + 20, 10, 18, 3, b < v ? 0xFF4CAF50 : 0x30000000); }
+            } else {
+                bool on = i == 2 ? this.meta.dayCycle : this.meta.hints;
+                G.TextC(720, y + 29, on ? "开" : "关", on ? 0xFF2E7D32 : 0xFF9A8E7E, 17, true);
+            }
+            if (this.Btn(808, y + 9, 40, 40, "−", 0xFF8D6E63, true, 18)) { this.ChangeSetting(i, -1); }
+            if (this.Btn(856, y + 9, 40, 40, "+", 0xFF8D6E63, true, 18)) { this.ChangeSetting(i, 1); }
+        }
+        G.TextC(640, 446, "全屏：拖动窗口边缘或双击标题栏（由宿主窗口管理）", 0xFF8A6A44, 12, false);
+        if (!this.confirmReset) {
+            if (this.Btn(370, 520, 250, 46, "重置全部存档…", 0xFFC0504D, true, 15)) { this.confirmReset = true; }
+        } else {
+            G.TextL(370, 500, "确定清空四座岛、背包、星星和成就？不可恢复", 0xFFC62828, 13, true);
+            if (this.Btn(370, 526, 120, 42, "确定清空", 0xFFD32F2F, true, 14)) { this.meta.ResetAll(); this.hasSave = false; this.confirmReset = false; this.settingsOpenFromTitle = false; this.world.Generate(20261127, 0); this.SpawnNpcs(); this.Go(STitle); }
+            if (this.Btn(500, 526, 120, 42, "取消", 0xFF8D6E63, true, 14)) { this.confirmReset = false; }
+        }
+        if (this.Btn(660, 520, 250, 46, "返回", 0xFF4CAF50, true, 16)) {
+            this.meta.Save();
+            if (this.settingsOpenFromTitle) { this.settingsOpenFromTitle = false; }
+            else { this.Go(this.settingsBack == SPause ? SPause : SPlay); }
+        }
+    }
+    void ChangeSetting(int i, int d) {
+        if (i == 0) { this.meta.musicVol = Math.Max(0, Math.Min(10, this.meta.musicVol + d)); }
+        if (i == 1) { this.meta.sfxVol = Math.Max(0, Math.Min(10, this.meta.sfxVol + d)); }
+        if (i == 2) { this.meta.dayCycle = !this.meta.dayCycle; }
+        if (i == 3) { this.meta.hints = !this.meta.hints; }
+        VxAudio.SetVolumes(this.meta.musicVol / 10.0, this.meta.sfxVol / 10.0);
+        this.meta.Save();
+    }
+
+    void DrawTitle() {
+        G.VGrad(-G.ox, -G.oy, G.stageW, 260 + G.oy, 0x90203040, 0x00203040);
+        double bob = Math.Sin(this.time * 1.6) * 3;
+        G.TextC(640 + 4, 110 + 5 + bob, "立方世界", 0x70000000, 80, true);
+        G.TextC(640, 110 + bob, "立方世界", 0xFFFFFFFF, 80, true);
+        G.TextC(640, 180, "浮 岛 工 坊  ·  四 座 浮 岛 ， 二 十 四 份 岛 民 委 托", 0xFFFFF4D6, 18, true);
+        if (this.settingsOpenFromTitle || this.achOpenFromTitle) { return; }
+        double y = 404;
+        if (this.hasSave) {
+            if (this.Btn(490, y, 300, 56, "继续建造", 0xFF4CAF50, true, 22)) { this.Play(); }
+            if (!this.confirmNew) {
+                if (this.Btn(490, y + 68, 300, 44, "新的冒险（清空存档）", 0xFF8D6E63, true, 16)) { this.confirmNew = true; }
+            } else {
+                if (this.Btn(490, y + 68, 145, 44, "确定清空", 0xFFD32F2F, true, 15)) { this.NewGame(); this.Play(); }
+                if (this.Btn(645, y + 68, 145, 44, "取消", 0xFF8D6E63, true, 15)) { this.confirmNew = false; }
+            }
+        } else {
+            if (this.Btn(490, y, 300, 56, "开始冒险", 0xFF4CAF50, true, 22)) { this.Play(); }
+        }
+        if (this.Btn(490, y + 124, 96, 42, "成就", 0xFFB0802A, true, 15)) { this.achOpenFromTitle = true; }
+        if (this.Btn(592, y + 124, 96, 42, "设置", 0xFF607D8B, true, 15)) { this.settingsOpenFromTitle = true; }
+        if (this.Btn(694, y + 124, 96, 42, "退出", 0xFF607D8B, true, 15)) { if (this.hasSave) { this.SaveGame(); } this.host.RequestStop(); }
+        if (this.hasSave) {
+            G.RRect(440, 640, 400, 34, 17, 0x90203040);
+            G.TextC(640, 657, VxWorld.BiomeNames[this.meta.island] + " · 委托 " + Convert.ToString(this.meta.DoneCount()) + "/24 · ★ " + Convert.ToString(this.meta.StarSum()) + " · 成就 " + Convert.ToString(this.meta.AchCount()) + "/24", 0xFFFFFFFF, 13, true);
+        }
+        G.TextR(1260, 700, "v3.0 · M 静音", 0xA0FFFFFF, 12, false);
+    }
+
+    void DrawAchToast() {
+        if (this.achToastT <= 0 || this.achToastId < 0) { return; }
+        double a = Math.Min(1.0, Math.Min((3.2 - this.achToastT) * 4, this.achToastT * 2));
+        double y = 10 - (1 - a) * 30;
+        G.Shadow(640 - 220, y, 440, 66, 16, 12, G.A(0x60000000, a));
+        G.RRect(640 - 220, y, 440, 66, 16, G.A(0xF23A2A18, a));
+        G.RStroke(640 - 220, y, 440, 66, 16, G.A(0xFFFFC107, a), 2);
+        G.Circle(640 - 182, y + 33, 20, G.A(0xFFFFC107, a));
+        G.TextC(640 - 182, y + 33, "★", G.A(0xFF3A2A18, a), 20, true);
+        G.Text(640 - 150, y + 10, "成就解锁 · " + VxAch.Names[this.achToastId], G.A(0xFFFFE08A, a), 17, true);
+        G.Text(640 - 150, y + 38, VxAch.Descs[this.achToastId], G.A(0xFFF2E6D0, a), 12, false);
+    }
+
+    // ---------------- 自测 ----------------
+    bool AutoBuildOne() {
+        int ap = this.ActivePlan();
+        if (ap < 0) { return false; }
+        VxPlan p = this.plans[ap];
+        int best = -1;
+        for (int i = 0; i < p.Count(); i = i + 1) {
+            if (this.world.Get(p.cx[i], p.cy[i], p.cz[i]) == p.ct[i]) { continue; }
+            if (best < 0 || p.cy[i] < p.cy[best]) { best = i; }
+        }
+        if (best < 0) { return false; }
+        int x = p.cx[best]; int y = p.cy[best]; int z = p.cz[best];
+        if (this.world.Get(x, y, z) != 0) { this.Mine(x, y, z); return true; }
+        int t = p.ct[best];
+        if (this.meta.inv[t] <= 0) { this.meta.inv[t] = this.meta.inv[t] + 4; }
+        this.sel = t;
+        this.px = VxWorld.PlotX[p.plot] + 0.5; this.pz = p.oz - 2.5; this.py = this.world.SurfaceY((int)this.px, (int)this.pz) + 1.0;
+        this.yaw = 0; this.camYaw = 0;
+        this.world.Set(x, y, z, t);
+        this.meta.inv[t] = this.meta.inv[t] - 1;
+        VxAudio.Place();
+        this.Burst(x + 0.5, y + 0.1, z + 0.5, 6, 0xFFEFE6D0, 2.5);
+        this.CheckPlan(x, y, z);
+        return true;
+    }
+
+    // 经济验证：每座岛「委托所需原料（按配方折算）」对比「岛上天然储量 + 奖励」，并估算工时
+    void Economy() {
+        Console.WriteLine("ECON 岛屿 | 需原料(木/石/沙/土/矿/花/雪) | 本岛储量 | 本岛奖励折算 | 已开放各岛余量（可乘飞艇回去采） | 预计工时");
+        double[] pool = new double[7];
+        for (int isl = 0; isl < 4; isl = isl + 1) {
+            double[] need = new double[7];
+            double cells = 0;
+            for (int k = isl * 6; k < isl * 6 + 6; k = k + 1) {
+                VxPlan p = this.plans[k];
+                for (int i = 0; i < p.Count(); i = i + 1) { this.Raw(p.ct[i], 1.0, need); cells = cells + 1; }
+            }
+            VxWorld w = new VxWorld(); w.Generate(20261127 + isl * 977, isl);
+            double[] have = new double[7];
+            for (int i = 0; i < w.b.Length; i = i + 1) {
+                int v = (int)w.b[i];
+                if (v == Blk.Log) { have[0] = have[0] + 1; } else if (v == Blk.Stone) { have[1] = have[1] + 1; } else if (v == Blk.Sand) { have[2] = have[2] + 1; }
+                else if (v == Blk.Dirt || v == Blk.Grass) { have[3] = have[3] + 1; } else if (v == Blk.Ore) { have[4] = have[4] + 1; } else if (v == Blk.Flower) { have[5] = have[5] + 1; }
+                else if (v == Blk.Snow || v == Blk.Ice) { have[6] = have[6] + 1; } else if (v == Blk.Sandstone) { have[2] = have[2] + 0.5; have[1] = have[1] + 0.25; }
+            }
+            double[] rew = new double[7];
+            for (int k = isl * 6; k < isl * 6 + 6; k = k + 1) { int[] r = this.plans[k].reward; for (int i = 0; i + 1 < r.Length; i = i + 2) { this.Raw(r[i], r[i + 1], rew); } }
+            bool ok = true;
+            string tight = "";
+            string[] nm = new string[] { "木", "石", "沙", "土", "矿", "花", "雪" };
+            for (int q = 0; q < 7; q = q + 1) {
+                pool[q] = pool[q] + have[q];
+                if (need[q] > pool[q]) { ok = false; tight = tight + nm[q] + "不足 "; }
+                else if (need[q] > pool[q] * 0.5) { tight = tight + nm[q] + "偏紧 "; }
+                pool[q] = pool[q] - need[q] + rew[q];
+            }
+            // 工时：每块原料平均挖 0.45 s + 走动 1.5 s，每格放置 0.6 s，合成每次 2 s
+            double rawTotal = 0;
+            for (int q = 0; q < 7; q = q + 1) { rawTotal = rawTotal + need[q]; }
+            double minutes = (rawTotal * 1.95 + cells * 0.6 + cells * 0.4) / 60.0;
+            Console.WriteLine("ECON " + VxWorld.BiomeNames[isl] + " | " + this.V(need) + " | " + this.V(have) + " | " + this.V(rew) + " | " + this.V(pool) + " | 约 " + Convert.ToString((int)minutes) + " 分钟 | " + (ok ? "可完成" : "不可完成") + " " + tight);
+        }
+    }
+    string V(double[] a) { string s = ""; for (int i = 0; i < a.Length; i = i + 1) { s = s + (i > 0 ? "/" : "") + Convert.ToString((int)Math.Ceiling(a[i])); } return s; }
+    // 把一格成品折算成原料：木 石 沙 土 矿 花 雪
+    void Raw(int t, double n, double[] r) {
+        if (t == Blk.Log) { r[0] = r[0] + n; }
+        else if (t == Blk.Planks) { r[0] = r[0] + n * 0.25; }
+        else if (t == Blk.Stone) { r[1] = r[1] + n; }
+        else if (t == Blk.Brick) { r[1] = r[1] + n * 2; }
+        else if (t == Blk.Sand) { r[2] = r[2] + n; }
+        else if (t == Blk.Glass) { r[2] = r[2] + n * 2; }
+        else if (t == Blk.Sandstone) { r[2] = r[2] + n; r[1] = r[1] + n * 0.5; }
+        else if (t == Blk.Dirt || t == Blk.Grass) { r[3] = r[3] + n; }
+        else if (t == Blk.Tile) { r[3] = r[3] + n; r[2] = r[2] + n * 0.5; }
+        else if (t == Blk.Ore) { r[4] = r[4] + n; }
+        else if (t == Blk.Lamp) { r[4] = r[4] + n; r[2] = r[2] + n * 2; }
+        else if (t == Blk.GoldBrick) { r[4] = r[4] + n * 0.5; r[1] = r[1] + n * 2; }
+        else if (t == Blk.Lantern) { r[0] = r[0] + n * 0.25; r[4] = r[4] + n * 0.5; r[2] = r[2] + n; }
+        else if (t == Blk.Flower) { r[5] = r[5] + n; }
+        else if (t == Blk.Cloth) { r[5] = r[5] + n * 2; }
+        else if (t == Blk.Snow) { r[6] = r[6] + n; }
+        else if (t == Blk.Ice) { r[6] = r[6] + n * 2; }
+        else if (t == Blk.Leaves || t == Blk.Blossom) { r[0] = r[0] + n * 0.2; }
+    }
+
+    void Smoke(GuiHost h) {
+        bool ok = true;
+        // 1) 五种岛都能生成，工地平整
+        for (int isl = 0; isl < 5; isl = isl + 1) {
+            VxWorld w = new VxWorld(); w.Generate(20261127 + isl * 977, isl);
+            int solid = 0;
+            for (int i = 0; i < w.b.Length; i = i + 1) { if (w.b[i] != 0) { solid = solid + 1; } }
+            bool flat = true;
+            if (isl < 4) { for (int p = 0; p < VxWorld.PlotX.Length; p = p + 1) { if (w.Get(VxWorld.PlotX[p], VxWorld.Top + 1, VxWorld.PlotZ[p]) != 0 || w.Get(VxWorld.PlotX[p], VxWorld.Top, VxWorld.PlotZ[p]) == 0) { flat = false; } } }
+            Console.WriteLine("island " + VxWorld.BiomeNames[isl] + " solid=" + Convert.ToString(solid) + " plotsFlat=" + Convert.ToString(flat));
+            if (solid < 8000 || !flat) { ok = false; }
+        }
+        // 2) 射线
+        if (!this.world.Raycast(28.5, 35, 18.5, 0, -1, 0, 40) || this.world.hy != VxWorld.Top || this.world.ny != 1) { ok = false; Console.WriteLine("raycast fail"); }
+        // 3) 四座岛依次自动建完 24 份委托（含跨岛旅行与存读档）
+        this.NewGame();
+        int steps = 0;
+        for (int isl = 0; isl < 4; isl = isl + 1) {
+            if (!this.meta.IslandUnlocked(isl)) { ok = false; Console.WriteLine("island locked " + Convert.ToString(isl)); break; }
+            this.EnterIsland(isl, true);
+            while (this.ActivePlan() >= 0 && steps < 5000) { this.AutoBuildOne(); steps = steps + 1; }
+        }
+        if (this.meta.DoneCount() != 24) { ok = false; Console.WriteLine("plans done " + Convert.ToString(this.meta.DoneCount())); }
+        // 4) 存读档往返
+        this.SaveGame();
+        VxWorld w2 = new VxWorld();
+        bool loaded = w2.LoadFrom(this.meta.WorldPath(3));
+        int diff = 0;
+        for (int i = 0; i < w2.b.Length; i = i + 1) { if (w2.b[i] != this.world.b[i]) { diff = diff + 1; } }
+        VxMeta m2 = new VxMeta(this.plans.Count);
+        if (!loaded || diff != 0 || m2.DoneCount() != 24 || m2.island != 3) { ok = false; Console.WriteLine("save roundtrip fail"); }
+        // 5) 魅力评分与成就
+        int charm = this.world.Charm(6);
+        Console.WriteLine("charm(樱花岛全建成)=" + Convert.ToString(charm) + " stars=" + Convert.ToString(VxWorld.CharmStars(charm)) + " achievements=" + Convert.ToString(this.meta.AchCount()) + "/24");
+        this.Economy();
+        Console.WriteLine((ok ? "VX_SMOKE_OK" : "VX_SMOKE_FAIL") + " steps=" + Convert.ToString(steps) + " plans=" + Convert.ToString(this.meta.DoneCount()) + " stars=" + Convert.ToString(this.meta.StarSum()) + " recipes=" + Convert.ToString(this.recipes.Count) + " blocks=" + Convert.ToString(Blk.Count - 1));
+        h.RequestStop();
+    }
+
+    void Shot(string n) { this.pendingShot = n; }
+    void StandAt(int plan, double back, double yawv, double pitch, double dist) {
+        VxPlan p = this.plans[plan];
+        this.px = VxWorld.PlotX[p.plot] + 0.5; this.pz = p.oz - back; this.py = this.world.SurfaceY((int)this.px, (int)this.pz) + 1.0;
+        this.camYaw = yawv; this.camYawCur = yawv; this.yaw = yawv; this.camPitch = pitch; this.pitchEff = pitch; this.camDist = dist;
+    }
+    void Tour(GuiHost h) {
+        this.tourWait = this.tourWait - 1.0 / 60.0;
+        if (this.tourWait > 0) { return; }
+        int s = this.tourStep;
+        this.tourStep = this.tourStep + 1;
+        if (s == 0) { this.NewGame(); this.meta.dayT = 0.3; this.Go(STitle); this.tourWait = 1.5; }
+        else if (s == 1) { this.Shot("vx-01-title"); this.tourWait = 0.05; }
+        else if (s == 2) { this.Play(); this.mx = 700; this.my = 420; this.tourWait = 1.2; }
+        else if (s == 3) { this.Shot("vx-02-tutorial"); this.tourWait = 0.05; }
+        else if (s == 4) { this.meta.tutStep = 4; this.StandAt(0, 3.0, 0, 0.62, 9); this.mx = 640; this.my = 400; this.tourWait = 1.0; }
+        else if (s == 5) { this.Shot("vx-03-hologram"); this.tourWait = 0.05; }
+        else if (s == 6) { this.meta.tutorialDone = true; for (int k = 0; k < 5; k = k + 1) { this.AutoBuildOne(); } this.rDown = true; this.mx = 560; this.my = 470; this.tourWait = 0.25; }
+        else if (s == 7) { this.Shot("vx-04-building"); this.tourWait = 0.05; }
+        else if (s == 8) { this.rDown = false; while (this.ActivePlan() == 0) { this.AutoBuildOne(); } this.tourWait = 1.0; }
+        else if (s == 9) { this.Shot("vx-05-complete"); this.tourWait = 4.0; }
+        else if (s == 10) { this.meta.inv[Blk.Log] = 5; this.meta.inv[Blk.Sand] = 6; this.Go(SCraft); this.tourWait = 0.5; }
+        else if (s == 11) { this.Shot("vx-06-craft"); this.tourWait = 0.05; }
+        else if (s == 12) { this.Go(SBoard); this.tourWait = 0.5; }
+        else if (s == 13) { this.Shot("vx-07-board"); this.tourWait = 0.05; }
+        else if (s == 14) {
+            this.Go(SPlay);
+            int guard = 0;
+            while (this.ActivePlan() >= 0 && this.ActivePlan() < 3 && guard < 500) { this.AutoBuildOne(); guard = guard + 1; }
+            for (int k = 0; k < 30; k = k + 1) { this.AutoBuildOne(); }
+            this.celebrateT = 0; this.fx = new Kit.Fx();
+            this.StandAt(3, 3.5, 0, 1.05, 12);
+            this.mx = 640; this.my = 360; this.tourWait = 1.0;
+        }
+        else if (s == 15) { this.Shot("vx-08-npc-cabin"); this.tourWait = 0.05; }
+        else if (s == 16) {
+            int guard = 0; while (this.ActivePlan() >= 0 && guard < 2000) { this.AutoBuildOne(); guard = guard + 1; }
+            this.celebrateT = 0; this.fx = new Kit.Fx();
+            this.px = 28.5; this.pz = 48; this.py = this.world.SurfaceY(28, 48) + 1.0;
+            this.camYaw = Math.PI; this.camYawCur = Math.PI; this.camPitch = 0.75; this.pitchEff = 0.75; this.camDist = 16;
+            this.meta.dayT = 0.47; this.tourWait = 1.0;
+        }
+        else if (s == 17) { this.Shot("vx-09-dusk-village"); this.tourWait = 0.05; }
+        else if (s == 18) { this.meta.dayT = 0.72; this.tourWait = 1.0; }
+        else if (s == 19) { this.Shot("vx-10-night-village"); this.tourWait = 0.05; }
+        else if (s == 20) { this.meta.dayT = 0.3; this.Go(SDock); this.tourWait = 0.5; }
+        else if (s == 21) { this.Shot("vx-11-dock"); this.tourWait = 0.05; }
+        else if (s == 22) { this.EnterIsland(1, true); this.Go(SPlay); this.fadeT = 0; this.StandAt(6, 4, 0, 0.55, 11); for (int k = 0; k < 10; k = k + 1) { this.AutoBuildOne(); } this.StandAt(6, 4, 0, 0.55, 11); this.tourWait = 1.0; }
+        else if (s == 23) { this.Shot("vx-12-desert"); this.tourWait = 0.05; }
+        else if (s == 24) { this.EnterIsland(2, true); this.fadeT = 0; this.StandAt(12, 5, 0.4, 0.5, 13); this.tourWait = 1.0; }
+        else if (s == 25) { this.Shot("vx-13-snow"); this.tourWait = 0.05; }
+        else if (s == 26) { this.EnterIsland(3, true); this.fadeT = 0; this.StandAt(18, 5, -0.3, 0.5, 13); this.tourWait = 1.0; }
+        else if (s == 27) { this.Shot("vx-14-blossom"); this.tourWait = 0.05; }
+        else if (s == 28) { this.EnterIsland(4, true); this.fadeT = 0; this.ResetPlayer(); this.camPitch = 0.6; this.pitchEff = 0.6; this.camDist = 12; this.tourWait = 1.0; }
+        else if (s == 29) { this.Shot("vx-15-creative"); this.tourWait = 0.05; }
+        else if (s == 30) { this.Go(SAch); this.meta.Add("placed", 40); this.tourWait = 0.5; }
+        else if (s == 31) { this.Shot("vx-16-achievements"); this.tourWait = 0.05; }
+        else if (s == 32) { this.settingsBack = SPause; this.Go(SSettings); this.tourWait = 0.5; }
+        else if (s == 33) { this.Shot("vx-17-settings"); this.tourWait = 0.05; }
+        else if (s == 34) { this.Go(SPause); this.tourWait = 0.5; }
+        else if (s == 35) { this.Shot("vx-18-pause"); this.tourWait = 0.05; }
+        else if (s == 36) { this.Go(SHelp); this.tourWait = 0.5; }
+        else if (s == 37) { this.Shot("vx-19-help"); this.tourWait = 0.05; }
+        else if (s == 38) { this.EnterIsland(0, true); this.fadeT = 0; this.Go(STitle); this.tourWait = 1.0; }
+        else if (s == 39) { this.Shot("vx-20-title-village"); this.tourWait = 0.05; }
+        else if (s == 40) { this.tourDone = true; h.RequestStop(); }
+    }
+}

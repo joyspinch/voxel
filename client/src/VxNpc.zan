@@ -1,0 +1,60 @@
+using System;
+using System.Collections.Generic;
+using Kit;
+
+// 岛民：每份委托的委托人都住在岛上，在自己的工地附近溜达；走近能看到他们的话。
+public class VxNpc {
+    public int plan;            // 对应委托编号
+    public string name;
+    public double x; public double y; public double z;
+    public double tx; public double tz;
+    public double yaw; public double walk; public double wait;
+    public int shirt; public int hat; public int hair;
+    public bool hasHat;
+
+    static int[] Shirts = new int[] { 0xFFE57373, 0xFF64B5F6, 0xFF81C784, 0xFFFFB74D, 0xFFBA68C8, 0xFF4DB6AC, 0xFFF06292, 0xFFA1887F };
+    static int[] Hats = new int[] { 0xFF6D4C41, 0xFF37474F, 0xFFFFF176, 0xFFE0E0E0, 0xFF8D6E63, 0xFF1E88E5 };
+
+    public VxNpc(int plan, string name, VxWorld w, KRng r) {
+        this.plan = plan; this.name = name;
+        int plot = plan % 6;
+        this.x = VxWorld.PlotX[plot] + 0.5 + (r.Unit() - 0.5) * 6;
+        this.z = VxWorld.PlotZ[plot] + 0.5 + 5.5 + r.Unit() * 1.5;
+        this.Snap(w);
+        this.tx = this.x; this.tz = this.z;
+        this.shirt = VxNpc.Shirts[(plan * 3 + 1) % VxNpc.Shirts.Length];
+        this.hat = VxNpc.Hats[plan % VxNpc.Hats.Length];
+        this.hair = (plan % 3 == 0) ? 0xFF3E2723 : ((plan % 3 == 1) ? 0xFF212121 : 0xFF8D6E63);
+        this.hasHat = plan % 2 == 0;
+        this.wait = r.Unit() * 3;
+    }
+    void Snap(VxWorld w) {
+        int sy = w.SurfaceY((int)Math.Floor(this.x), (int)Math.Floor(this.z));
+        this.y = sy < 0 ? VxWorld.Top + 1 : sy + 1;
+    }
+    public void Update(VxWorld w, double dt, KRng r, double px, double pz) {
+        double dpx = px - this.x; double dpz = pz - this.z;
+        bool near = dpx * dpx + dpz * dpz < 9;
+        if (near) { this.yaw = Math.Atan2(dpx, dpz); this.walk = this.walk * 0.8; return; }
+        if (this.wait > 0) { this.wait = this.wait - dt; this.walk = this.walk * 0.8; return; }
+        double dx = this.tx - this.x; double dz = this.tz - this.z;
+        double d = Math.Sqrt(dx * dx + dz * dz);
+        if (d < 0.3) {
+            int plot = this.plan % 6;
+            this.tx = VxWorld.PlotX[plot] + 0.5 + (r.Unit() - 0.5) * 14;
+            this.tz = VxWorld.PlotZ[plot] + 0.5 + (r.Unit() - 0.5) * 14;
+            this.wait = 1 + r.Unit() * 4;
+            return;
+        }
+        double sp = 1.6 * dt;
+        double nx = this.x + dx / d * sp; double nz = this.z + dz / d * sp;
+        int ny = w.SurfaceY((int)Math.Floor(nx), (int)Math.Floor(nz));
+        // 不往悬崖或高墙走、不钻进建筑
+        if (ny < 0 || Math.Abs(ny + 1 - this.y) > 1.01 || ny + 1 > VxWorld.H - 3 || w.Get((int)Math.Floor(nx), ny, (int)Math.Floor(nz)) == Blk.Leaves) {
+            this.tx = this.x; this.tz = this.z; this.wait = 0.5; return;
+        }
+        this.x = nx; this.z = nz; this.y = this.y + (ny + 1 - this.y) * Math.Min(1, dt * 10);
+        this.yaw = Math.Atan2(dx, dz);
+        this.walk = this.walk + dt * 6;
+    }
+}

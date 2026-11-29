@@ -1,0 +1,433 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.Intrinsics;
+using Gui;
+using Game.Kit;
+using Game.Graphics;
+using Game.Render3D;
+using Kit;
+
+// ---------------------------------------------------------------
+// 3D 小工具：网格构建（烘焙光照的顶点色）、带「不透明 → 半透明」分段的实例批、
+// 相机拾取、HUD 叠层（GL 后端下文字的绕法）。
+// ---------------------------------------------------------------
+
+public class Mb {
+    public List<Mesh3D> meshes;
+    Mesh3D cur;
+    public double sunX = 0.35;
+    public double sunY = 0.85;
+    public double sunZ = 0.40;
+    public double amb = 0.50;
+    public double dif = 0.55;
+    public bool flat = false;      // true = 不打光（自发光物体）
+
+    public Mb() {
+        this.meshes = new List<Mesh3D>();
+        this.cur = new Mesh3D();
+        this.meshes.Add(this.cur);
+        double l = Math.Sqrt(this.sunX * this.sunX + this.sunY * this.sunY + this.sunZ * this.sunZ);
+        this.sunX = this.sunX / l; this.sunY = this.sunY / l; this.sunZ = this.sunZ / l;
+    }
+
+    void Ensure(int nv) {
+        if (this.cur.VertexCount() + nv > 60000) {
+            this.cur = new Mesh3D();
+            this.meshes.Add(this.cur);
+        }
+    }
+
+    public double Shade(double nx, double ny, double nz) {
+        if (this.flat) { return 1.0; }
+        double d = nx * this.sunX + ny * this.sunY + nz * this.sunZ;
+        if (d < 0) { d = d * 0.25; }
+        double s = this.amb + this.dif * d;
+        if (ny > 0.5) { s = s + 0.06; }
+        return s;
+    }
+
+    int V(double x, double y, double z, int col, double sh) {
+        double r = ((col >> 16) & 255) / 255.0 * sh;
+        double g = ((col >> 8) & 255) / 255.0 * sh;
+        double b = (col & 255) / 255.0 * sh;
+        double a = ((col >> 24) & 255) / 255.0;
+        if (r > 1) { r = 1; }
+        if (g > 1) { g = 1; }
+        if (b > 1) { b = 1; }
+        return this.cur.VertexC((float)x, (float)y, (float)z, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, (float)r, (float)g, (float)b, (float)a);
+    }
+
+    // 四边形 p0..p3（任意绕序），四角各自颜色。
+    public void Quad4(double x0, double y0, double z0, double x1, double y1, double z1,
+                      double x2, double y2, double z2, double x3, double y3, double z3,
+                      int c0, int c1, int c2, int c3) {
+        this.Ensure(4);
+        double ax = x1 - x0; double ay = y1 - y0; double az = z1 - z0;
+        double bx = x2 - x0; double by = y2 - y0; double bz = z2 - z0;
+        double nx = ay * bz - az * by;
+        double ny = az * bx - ax * bz;
+        double nz = ax * by - ay * bx;
+        double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+        if (l < 1e-9) { l = 1; }
+        nx = nx / l; ny = ny / l; nz = nz / l;
+        double sh = this.Shade(nx, ny, nz);
+        // 法线朝下的面按朝上计（双面，没有剔除）
+        if (ny < -0.3) { sh = this.Shade(-nx, -ny, -nz); }
+        int a = this.V(x0, y0, z0, c0, sh);
+        int b = this.V(x1, y1, z1, c1, sh);
+        int c = this.V(x2, y2, z2, c2, sh);
+        int d = this.V(x3, y3, z3, c3, sh);
+        this.cur.Triangle(a, b, c);
+        this.cur.Triangle(a, c, d);
+    }
+    public void Quad(double x0, double y0, double z0, double x1, double y1, double z1,
+                     double x2, double y2, double z2, double x3, double y3, double z3, int col) {
+        this.Quad4(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, col, col, col, col);
+    }
+    public void Tri(double x0, double y0, double z0, double x1, double y1, double z1,
+                    double x2, double y2, double z2, int col) {
+        this.Ensure(3);
+        double ax = x1 - x0; double ay = y1 - y0; double az = z1 - z0;
+        double bx = x2 - x0; double by = y2 - y0; double bz = z2 - z0;
+        double nx = ay * bz - az * by;
+        double ny = az * bx - ax * bz;
+        double nz = ax * by - ay * bx;
+        double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+        if (l < 1e-9) { l = 1; }
+        nx = nx / l; ny = ny / l; nz = nz / l;
+        if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        double sh = this.Shade(nx, ny, nz);
+        int a = this.V(x0, y0, z0, col, sh);
+        int b = this.V(x1, y1, z1, col, sh);
+        int c = this.V(x2, y2, z2, col, sh);
+        this.cur.Triangle(a, b, c);
+    }
+
+    // 轴对齐盒
+    public void Box(double x0, double y0, double z0, double x1, double y1, double z1, int col) {
+        this.Quad(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, col);          // 顶
+        this.Quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, col);          // +z
+        this.Quad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, col);          // -z
+        this.Quad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, col);          // +x
+        this.Quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, col);          // -x
+        this.Quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, G.Lerp(col, 0xFF000000, 0.4));  // 底
+    }
+    // 上窄下宽的台体（顶面按 shrink 收缩）
+    public void Frustum(double x0, double y0, double z0, double x1, double y1, double z1, double sx, double sz, int col) {
+        double a0 = x0 + sx; double a1 = x1 - sx; double b0 = z0 + sz; double b1 = z1 - sz;
+        this.Quad(a0, y1, b0, a1, y1, b0, a1, y1, b1, a0, y1, b1, col);
+        this.Quad(x0, y0, z1, x1, y0, z1, a1, y1, b1, a0, y1, b1, col);
+        this.Quad(x1, y0, z0, x0, y0, z0, a0, y1, b0, a1, y1, b0, col);
+        this.Quad(x1, y0, z1, x1, y0, z0, a1, y1, b0, a1, y1, b1, col);
+        this.Quad(x0, y0, z0, x0, y0, z1, a0, y1, b1, a0, y1, b0, col);
+    }
+    // 沿 x 轴的 n 棱柱（车轮）
+    public void CylX(double cx, double cy, double cz, double r, double x0, double x1, int sides, int col, int capCol) {
+        for (int i = 0; i < sides; i = i + 1) {
+            double a0 = Math.PI * 2 * i / sides;
+            double a1 = Math.PI * 2 * (i + 1) / sides;
+            double y0 = cy + Math.Cos(a0) * r; double z0 = cz + Math.Sin(a0) * r;
+            double y1 = cy + Math.Cos(a1) * r; double z1 = cz + Math.Sin(a1) * r;
+            this.Quad(x0, y0, z0, x1, y0, z0, x1, y1, z1, x0, y1, z1, col);
+            this.Tri(x0, cy, cz, x0, y0, z0, x0, y1, z1, capCol);
+            this.Tri(x1, cy, cz, x1, y0, z0, x1, y1, z1, capCol);
+        }
+    }
+    // 竖直 n 棱柱
+    public void CylY(double cx, double cz, double r, double y0, double y1, int sides, int col) {
+        for (int i = 0; i < sides; i = i + 1) {
+            double a0 = Math.PI * 2 * i / sides;
+            double a1 = Math.PI * 2 * (i + 1) / sides;
+            double x0 = cx + Math.Cos(a0) * r; double z0 = cz + Math.Sin(a0) * r;
+            double x1 = cx + Math.Cos(a1) * r; double z1 = cz + Math.Sin(a1) * r;
+            this.Quad(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0, col);
+            this.Tri(cx, y1, cz, x0, y1, z0, x1, y1, z1, col);
+        }
+    }
+    // 竖直圆锥
+    public void Cone(double cx, double cy, double cz, double r, double h, int sides, int col) {
+        for (int i = 0; i < sides; i = i + 1) {
+            double a0 = Math.PI * 2 * i / sides;
+            double a1 = Math.PI * 2 * (i + 1) / sides;
+            double x0 = cx + Math.Cos(a0) * r; double z0 = cz + Math.Sin(a0) * r;
+            double x1 = cx + Math.Cos(a1) * r; double z1 = cz + Math.Sin(a1) * r;
+            this.Tri(x0, cy, z0, x1, cy, z1, cx, cy + h, cz, col);
+        }
+    }
+    // 圆环（竖直放置在 xy 平面，绕 z 轴），n 段，截面为方形
+    public void RingZ(double r, double t, int n, int col0, int col1) {
+        for (int i = 0; i < n; i = i + 1) {
+            double a0 = Math.PI * 2 * i / n;
+            double a1 = Math.PI * 2 * (i + 1) / n;
+            int col = (i % 2 == 0) ? col0 : col1;
+            double c0 = Math.Cos(a0); double s0 = Math.Sin(a0);
+            double c1 = Math.Cos(a1); double s1 = Math.Sin(a1);
+            double ri = r - t; double ro = r + t;
+            this.Quad(c0 * ri, s0 * ri, -t, c1 * ri, s1 * ri, -t, c1 * ro, s1 * ro, -t, c0 * ro, s0 * ro, -t, col);
+            this.Quad(c0 * ri, s0 * ri, t, c1 * ri, s1 * ri, t, c1 * ro, s1 * ro, t, c0 * ro, s0 * ro, t, col);
+            this.Quad(c0 * ro, s0 * ro, -t, c1 * ro, s1 * ro, -t, c1 * ro, s1 * ro, t, c0 * ro, s0 * ro, t, col);
+            this.Quad(c0 * ri, s0 * ri, -t, c1 * ri, s1 * ri, -t, c1 * ri, s1 * ri, t, c0 * ri, s0 * ri, t, col);
+        }
+    }
+
+    public int Upload(Canvas c, List<int> ids) {
+        int n = 0;
+        for (int i = 0; i < this.meshes.Count; i = i + 1) {
+            if (this.meshes[i].VertexCount() == 0) { continue; }
+            int id = c.MeshUpload(this.meshes[i]);
+            if (id > 0) { ids.Add(id); n = n + 1; }
+        }
+        return n;
+    }
+    public int UploadOne(Canvas c) {
+        if (this.meshes[0].VertexCount() == 0) { return 0; }
+        return c.MeshUpload(this.meshes[0]);
+    }
+}
+
+// 实例批：一次 Begin（只清一次深度）里先提交不透明实例，再切到「混合、不写深度」提交半透明实例。
+// （公共包的 MeshBatch 整批共用一个混合状态，做不了全息投影这种半透明叠加，所以这里另写一份。）
+public class VBatch {
+    nint buf;
+    int cap;
+    int count;
+    int[] meshIds;
+    int[] texIds;
+    List<string> texKeys;
+    public int split = -1;
+
+    public VBatch(int cap) {
+        this.cap = cap;
+        this.buf = NativeMemory.Alloc(cap * 80);
+        this.meshIds = new int[cap];
+        this.texIds = new int[cap];
+        this.texKeys = new List<string>();
+    }
+    public void Begin() { this.count = 0; this.split = -1; }
+    public int Count() { return this.count; }
+    public void MarkTranslucent() { if (this.split < 0) { this.split = this.count; } }
+
+    int Tex(string key) {
+        for (int i = this.texKeys.Count - 1; i >= 0; i = i - 1) { if (this.texKeys[i] == key) { return i; } }
+        this.texKeys.Add(key);
+        return this.texKeys.Count - 1;
+    }
+
+    // m 为列主序 16 float
+    public void AddCM(int mesh, string tex, float[] m, int tint) {
+        if (this.count >= this.cap || mesh <= 0) { return; }
+        nint p = this.buf + (nint)(this.count * 80);
+        Vector128.Store(p, Vector128.Load(m, 0));
+        Vector128.Store(p + (nint)16, Vector128.Load(m, 4));
+        Vector128.Store(p + (nint)32, Vector128.Load(m, 8));
+        Vector128.Store(p + (nint)48, Vector128.Load(m, 12));
+        if (tint == -1) { Vector128.Store(p + (nint)64, Vector128.Create(1.0f)); }
+        else {
+            Vector128.Store(p + (nint)64, Vector128.Create(
+                (float)((tint >> 16) & 255) * 0.0039215686f, (float)((tint >> 8) & 255) * 0.0039215686f,
+                (float)(tint & 255) * 0.0039215686f, (float)((tint >> 24) & 255) * 0.0039215686f));
+        }
+        this.meshIds[this.count] = mesh;
+        this.texIds[this.count] = this.Tex(tex == null ? "" : tex);
+        this.count = this.count + 1;
+    }
+    public void Add(int mesh, string tex, Mat4 mvp, int tint) {
+        if (this.count >= this.cap || mesh <= 0) { return; }
+        float[] m = mvp.m;
+        nint p = this.buf + (nint)(this.count * 80);
+        Vector128.Store(p, Vector128.Create(m[0], m[4], m[8], m[12]));
+        Vector128.Store(p + (nint)16, Vector128.Create(m[1], m[5], m[9], m[13]));
+        Vector128.Store(p + (nint)32, Vector128.Create(m[2], m[6], m[10], m[14]));
+        Vector128.Store(p + (nint)48, Vector128.Create(m[3], m[7], m[11], m[15]));
+        if (tint == -1) { Vector128.Store(p + (nint)64, Vector128.Create(1.0f)); }
+        else {
+            Vector128.Store(p + (nint)64, Vector128.Create(
+                (float)((tint >> 16) & 255) * 0.0039215686f, (float)((tint >> 8) & 255) * 0.0039215686f,
+                (float)(tint & 255) * 0.0039215686f, (float)((tint >> 24) & 255) * 0.0039215686f));
+        }
+        this.meshIds[this.count] = mesh;
+        this.texIds[this.count] = this.Tex(tex == null ? "" : tex);
+        this.count = this.count + 1;
+    }
+
+    public int Draw(Canvas c) {
+        if (this.count <= 0) { return 0; }
+        c.SetBlend3D(true, true);
+        if (c.DrawMesh3DBatchBegin() != 1) { return 0; }
+        int end = this.split < 0 ? this.count : this.split;
+        this.Submit(c, 0, end);
+        if (this.split >= 0) {
+            c.SetBlend3D(true, false);
+            this.Submit(c, this.split, this.count);
+        }
+        c.DrawMesh3DBatchEnd();
+        c.SetBlend3D(true, true);
+        if (this.texKeys.Count > 64) { this.texKeys.Clear(); }
+        return 1;
+    }
+    void Submit(Canvas c, int from, int to) {
+        int i = from;
+        while (i < to) {
+            int mesh = this.meshIds[i];
+            int tex = this.texIds[i];
+            int j = i;
+            while (j < to && this.meshIds[j] == mesh && this.texIds[j] == tex) { j = j + 1; }
+            int run = j - i;
+            int off = 0;
+            while (run > 0) {
+                int chunk = run > 1024 ? 1024 : run;
+                c.DrawMesh3DBatch(mesh, this.texKeys[tex], this.buf + (nint)((i + off) * 80), chunk);
+                off = off + chunk;
+                run = run - chunk;
+            }
+            i = j;
+        }
+    }
+}
+
+// 相机：投影、拾取射线、世界→屏幕
+public class Cam {
+    public static VBatch vb;
+    public static Mat4 vp;
+    public static double ex; public static double ey; public static double ez;
+    public static double fx; public static double fy; public static double fz;
+    public static double rx; public static double ry; public static double rz;
+    public static double ux; public static double uy; public static double uz;
+    public static double tanH; public static double aspect;
+    public static int cw = 1280; public static int ch = 720;
+    static float[] cm;
+
+    public static void Begin(Canvas c, double eyeX, double eyeY, double eyeZ, double tx, double ty, double tz, double fovDeg, double far) {
+        if (Cam.vb == null) { Cam.vb = new VBatch(12000); Cam.cm = new float[16]; }
+        Cam.cw = c.Width(); Cam.ch = c.Height();
+        Cam.aspect = (double)Cam.cw / (double)Cam.ch;
+        Mat4 p = Mat4.Perspective((float)(fovDeg * Math.PI / 180.0), (float)Cam.aspect, 0.1f, (float)far);
+        p.m[5] = -p.m[5];
+        Mat4 v = Mat4.LookAt((float)eyeX, (float)eyeY, (float)eyeZ, (float)tx, (float)ty, (float)tz, 0.0f, 1.0f, 0.0f);
+        Cam.vp = Mat4.Mul(p, v);
+        Cam.ex = eyeX; Cam.ey = eyeY; Cam.ez = eyeZ;
+        double dx = tx - eyeX; double dy = ty - eyeY; double dz = tz - eyeZ;
+        double l = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        Cam.fx = dx / l; Cam.fy = dy / l; Cam.fz = dz / l;
+        // right = f × up
+        double rxx = -Cam.fz; double rzz = Cam.fx;
+        double rl = Math.Sqrt(rxx * rxx + rzz * rzz);
+        if (rl < 1e-6) { rl = 1; }
+        Cam.rx = rxx / rl; Cam.ry = 0; Cam.rz = rzz / rl;
+        // up = r × f
+        Cam.ux = Cam.ry * Cam.fz - Cam.rz * Cam.fy;
+        Cam.uy = Cam.rz * Cam.fx - Cam.rx * Cam.fz;
+        Cam.uz = Cam.rx * Cam.fy - Cam.ry * Cam.fx;
+        Cam.tanH = Math.Tan(fovDeg * Math.PI / 360.0);
+        Cam.vb.Begin();
+    }
+
+    public static bool Visible(double x, double y, double z, double r, double maxD) {
+        double dx = x - Cam.ex; double dy = y - Cam.ey; double dz = z - Cam.ez;
+        double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > (maxD + r) * (maxD + r)) { return false; }
+        double along = dx * Cam.fx + dy * Cam.fy + dz * Cam.fz;
+        if (along < -r) { return false; }
+        // 粗略视锥：横向超出视角太多的跳过
+        double side = Math.Abs(dx * Cam.rx + dz * Cam.rz);
+        if (along > 0 && side > along * Cam.tanH * Cam.aspect * 1.25 + r * 1.8) { return false; }
+        return true;
+    }
+
+    // 单位方块（0..1）平移到 (x,y,z)
+    public static void Block(int mesh, string tex, double x, double y, double z, int tint) {
+        float[] m = Cam.vp.m;
+        float[] o = Cam.cm;
+        o[0] = m[0]; o[1] = m[4]; o[2] = m[8]; o[3] = m[12];
+        o[4] = m[1]; o[5] = m[5]; o[6] = m[9]; o[7] = m[13];
+        o[8] = m[2]; o[9] = m[6]; o[10] = m[10]; o[11] = m[14];
+        o[12] = (float)(m[0] * x + m[1] * y + m[2] * z + m[3]);
+        o[13] = (float)(m[4] * x + m[5] * y + m[6] * z + m[7]);
+        o[14] = (float)(m[8] * x + m[9] * y + m[10] * z + m[11]);
+        o[15] = (float)(m[12] * x + m[13] * y + m[14] * z + m[15]);
+        Cam.vb.AddCM(mesh, tex, o, tint);
+    }
+    // 平移 + 非等比缩放（单位方块 0..1）
+    public static void Box(int mesh, string tex, double x, double y, double z, double sx, double sy, double sz, int tint) {
+        float[] m = Cam.vp.m;
+        float[] o = Cam.cm;
+        o[0] = (float)(m[0] * sx); o[1] = (float)(m[4] * sx); o[2] = (float)(m[8] * sx); o[3] = (float)(m[12] * sx);
+        o[4] = (float)(m[1] * sy); o[5] = (float)(m[5] * sy); o[6] = (float)(m[9] * sy); o[7] = (float)(m[13] * sy);
+        o[8] = (float)(m[2] * sz); o[9] = (float)(m[6] * sz); o[10] = (float)(m[10] * sz); o[11] = (float)(m[14] * sz);
+        o[12] = (float)(m[0] * x + m[1] * y + m[2] * z + m[3]);
+        o[13] = (float)(m[4] * x + m[5] * y + m[6] * z + m[7]);
+        o[14] = (float)(m[8] * x + m[9] * y + m[10] * z + m[11]);
+        o[15] = (float)(m[12] * x + m[13] * y + m[14] * z + m[15]);
+        Cam.vb.AddCM(mesh, tex, o, tint);
+    }
+    public static void Model(int mesh, Mat4 model, int tint) {
+        Cam.vb.Add(mesh, "", Mat4.Mul(Cam.vp, model), tint);
+    }
+
+    public static int End(Canvas c, float[] dirs, float[] cols, float[] amb) {
+        c.SetLights3D(dirs, cols, amb);
+        return Cam.vb.Draw(c);
+    }
+
+    // 舞台逻辑坐标 → 世界射线方向
+    public static double dx; public static double dy; public static double dz;
+    public static void Ray(double stageX, double stageY) {
+        double px = G.tx + stageX * G.k;   // 物理像素
+        double py = G.ty + stageY * G.k;
+        double nx = px / Cam.cw * 2 - 1;
+        double ny = 1 - py / Cam.ch * 2;
+        double x = Cam.fx + Cam.rx * nx * Cam.tanH * Cam.aspect + Cam.ux * ny * Cam.tanH;
+        double y = Cam.fy + Cam.ry * nx * Cam.tanH * Cam.aspect + Cam.uy * ny * Cam.tanH;
+        double z = Cam.fz + Cam.rz * nx * Cam.tanH * Cam.aspect + Cam.uz * ny * Cam.tanH;
+        double l = Math.Sqrt(x * x + y * y + z * z);
+        Cam.dx = x / l; Cam.dy = y / l; Cam.dz = z / l;
+    }
+
+    public static double sx; public static double sy;
+    public static bool Project(double x, double y, double z) {
+        float[] m = Cam.vp.m;
+        double cx = m[0] * x + m[1] * y + m[2] * z + m[3];
+        double cy = m[4] * x + m[5] * y + m[6] * z + m[7];
+        double cwv = m[12] * x + m[13] * y + m[14] * z + m[15];
+        if (cwv < 0.05) { return false; }
+        double px = (1.0 + cx / cwv) * 0.5 * Cam.cw;
+        double py = (1.0 + cy / cwv) * 0.5 * Cam.ch;
+        Cam.sx = (px - G.tx) / G.k;
+        Cam.sy = (py - G.ty) / G.k;
+        return true;
+    }
+}
+
+// HUD 叠层：GL 后端下直接画字不显示（驱动的文字图集纹理加载失败），
+// 所以全部 2D 先画进同尺寸的 CPU 画布，再注册成 mem: 图贴到 GL 画布上。
+public class Overlay {
+    [DllImport("zan_gui")]
+    static extern nint zan_gui_get_pixels(int surfaceId);
+    [DllImport("zan_gui")]
+    static extern int zan_image_register_argb(string key, nint pixels, int width, int height, int stride);
+
+    static Canvas cv;
+    static int w;
+    static int h;
+    public static bool direct;     // CPU 后端时不用叠层
+
+    public static Canvas Begin(Canvas main) {
+        if (Canvas.Backend() != "gl") { Overlay.direct = true; return main; }
+        Overlay.direct = false;
+        int cw = main.Width(); int chh = main.Height();
+        if (Overlay.cv == null || cw != Overlay.w || chh != Overlay.h) {
+            if (Overlay.cv != null) { Overlay.cv.Destroy(); }
+            Overlay.cv = new Canvas(cw, chh);
+            Overlay.w = cw; Overlay.h = chh;
+        }
+        Overlay.cv.Clear(0x00000000);
+        return Overlay.cv;
+    }
+    public static void End(Canvas main) {
+        if (Overlay.direct) { return; }
+        nint px = zan_gui_get_pixels(Overlay.cv.SurfaceId());
+        if (px == 0) { return; }
+        zan_image_register_argb("mem:vx_overlay", px, Overlay.w, Overlay.h, Overlay.w);
+        main.BlitImage("mem:vx_overlay", 0, 0, Overlay.w, Overlay.h, 0, 0, Overlay.w, Overlay.h);
+    }
+}

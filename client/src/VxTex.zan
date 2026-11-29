@@ -1,0 +1,299 @@
+using System;
+using System.Collections.Generic;
+using Gui;
+using Game.Render3D;
+using Kit;
+
+// 方块定义 + 程序化像素贴图（16×16 原画 → 4 倍放大成 64×64，一张图横排 顶/侧/底 三格）。
+// 贴图在运行时生成并注册成 mem: 键，3D 与 HUD 图标共用。零外部素材。
+public class Blk {
+    public const int Air = 0;
+    public const int Grass = 1;
+    public const int Dirt = 2;
+    public const int Stone = 3;
+    public const int Log = 4;
+    public const int Leaves = 5;
+    public const int Sand = 6;
+    public const int Planks = 7;
+    public const int Brick = 8;
+    public const int Glass = 9;
+    public const int Lamp = 10;
+    public const int Tile = 11;
+    public const int Ore = 12;
+    public const int Snow = 13;
+    public const int Ice = 14;
+    public const int Sandstone = 15;
+    public const int Blossom = 16;
+    public const int Cloth = 17;
+    public const int GoldBrick = 18;
+    public const int Flower = 19;
+    public const int Lantern = 20;
+    public const int Count = 21;
+
+    public static string[] Names = new string[] { "空气", "草地", "泥土", "石头", "原木", "树叶", "沙子", "木板", "石砖", "玻璃", "晶灯", "陶瓦", "晶矿",
+        "雪块", "冰", "砂岩", "樱叶", "彩布", "金砖", "花丛", "灯笼" };
+    // 代表色（粒子 / 图标底色）
+    public static int[] Colors = new int[] { 0, 0xFF5DAA3C, 0xFF8A5A36, 0xFF8C9096, 0xFF7A5634, 0xFF3E8F3A, 0xFFE2D08C, 0xFFC39457, 0xFF9AA3AE, 0xFFBFE8F2, 0xFFFFD36E, 0xFFC8553A, 0xFF5FD8E8,
+        0xFFF4F8FC, 0xFFA8DCF0, 0xFFD9B77A, 0xFFF4A6C8, 0xFFE0406A, 0xFFE8B830, 0xFFE86A9A, 0xFFE8503A };
+    // 挖掘耗时（秒）
+    public static double[] Hard = new double[] { 0, 0.35, 0.3, 0.65, 0.5, 0.1, 0.25, 0.45, 0.7, 0.2, 0.3, 0.55, 0.9,
+        0.2, 0.3, 0.55, 0.1, 0.2, 0.8, 0.05, 0.3 };
+    // 装饰分（岛屿魅力评分用）：天然方块 0
+    public static int[] Decor = new int[] { 0, 0, 0, 0, 0, 0, 0, 2, 3, 3, 6, 3, 1, 0, 2, 2, 1, 4, 6, 2, 7 };
+
+    public static bool Solid(int b) { return b != Air; }
+    public static bool Clear(int b) { return b == Air || b == Glass || b == Leaves || b == Ice || b == Blossom || b == Flower; }
+    public static bool Translucent(int b) { return b == Glass || b == Ice; }
+    public static bool Glow(int b) { return b == Lamp || b == Lantern || b == Ore; }
+    public static string Key(int b) { return "mem:vx_b" + Convert.ToString(b); }
+}
+
+public class VxTex {
+    static bool done;
+    public static int cube;     // 单位方块网格（0..1，三格 UV）
+    public static int cubeFlat; // 无贴图单位方块（高亮框 / 全息）
+
+    public static void Ensure(Canvas c) {
+        if (VxTex.done) { return; }
+        for (int b = 1; b < Blk.Count; b = b + 1) { VxTex.Make(b); }
+        VxTex.cube = c.MeshUpload(VxTex.CubeMesh(true));
+        VxTex.cubeFlat = c.MeshUpload(VxTex.CubeMesh(false));
+        VxTex.done = true;
+    }
+
+    static Mesh3D CubeMesh(bool uv) {
+        Mesh3D m = new Mesh3D();
+        // 每面：4 顶点 (x,y,z) + 法线 + 贴图格 k（0 顶 1 侧 2 底）
+        VxTex.Face(m, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, uv);   // +y 顶
+        VxTex.Face(m, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, -1, 0, 2, uv);  // -y 底
+        VxTex.Face(m, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, uv);   // +z
+        VxTex.Face(m, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 1, uv);  // -z
+        VxTex.Face(m, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, uv);   // +x
+        VxTex.Face(m, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, -1, 0, 0, 1, uv);  // -x
+        return m;
+    }
+    // 顶点顺序：左上、右上、右下、左下（从外侧看）
+    static void Face(Mesh3D m, double x0, double y0, double z0, double x1, double y1, double z1,
+                     double x2, double y2, double z2, double x3, double y3, double z3,
+                     double nx, double ny, double nz, int k, bool uv) {
+        float u0 = (float)(k / 3.0 + 0.003); float u1 = (float)((k + 1) / 3.0 - 0.003);
+        float v0 = 0.004f; float v1 = 0.996f;
+        if (!uv) { u0 = 0; u1 = 0; v0 = 0; v1 = 0; }
+        int a = m.Vertex((float)x0, (float)y0, (float)z0, (float)nx, (float)ny, (float)nz, u0, v0);
+        int b = m.Vertex((float)x1, (float)y1, (float)z1, (float)nx, (float)ny, (float)nz, u1, v0);
+        int c = m.Vertex((float)x2, (float)y2, (float)z2, (float)nx, (float)ny, (float)nz, u1, v1);
+        int d = m.Vertex((float)x3, (float)y3, (float)z3, (float)nx, (float)ny, (float)nz, u0, v1);
+        m.Triangle(a, b, c);
+        m.Triangle(a, c, d);
+    }
+
+    // ---------- 像素画 ----------
+    static int[] px;     // 48×16 原画
+    static KRng r;
+
+    static void P(int tile, int x, int y, int col) {
+        if (x < 0 || y < 0 || x >= 16 || y >= 16) { return; }
+        VxTex.px[y * 48 + tile * 16 + x] = col;
+    }
+    static int Jit(int col, double amt) {
+        double f = 1.0 + (VxTex.r.Unit() - 0.5) * 2 * amt;
+        int rr = (int)(((col >> 16) & 255) * f); int gg = (int)(((col >> 8) & 255) * f); int bb = (int)((col & 255) * f);
+        if (rr > 255) { rr = 255; } if (gg > 255) { gg = 255; } if (bb > 255) { bb = 255; }
+        if (rr < 0) { rr = 0; } if (gg < 0) { gg = 0; } if (bb < 0) { bb = 0; }
+        return (col & 0xFF000000) | (rr << 16) | (gg << 8) | bb;
+    }
+    static void Fill(int tile, int col, double amt) {
+        for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) { VxTex.P(tile, x, y, VxTex.Jit(col, amt)); } }
+    }
+    static void Speck(int tile, int col, int n) {
+        for (int i = 0; i < n; i = i + 1) { VxTex.P(tile, VxTex.r.Range(16), VxTex.r.Range(16), VxTex.Jit(col, 0.06)); }
+    }
+
+    static void Make(int b) {
+        VxTex.px = new int[48 * 16];
+        VxTex.r = new KRng(100 + b * 37);
+        if (b == Blk.Grass) {
+            VxTex.Fill(0, 0xFF5DAA3C, 0.06); VxTex.Speck(0, 0xFF6DBA48, 40); VxTex.Speck(0, 0xFF4E9A34, 30);
+            VxTex.Fill(1, 0xFF8A5A36, 0.12); VxTex.Speck(1, 0xFF6E4528, 18); VxTex.Speck(1, 0xFFA2724A, 10);
+            for (int x = 0; x < 16; x = x + 1) {
+                int d = 3 + VxTex.r.Range(3);
+                for (int y = 0; y < d; y = y + 1) { VxTex.P(1, x, y, VxTex.Jit(0xFF5DAA3C, 0.12)); }
+            }
+            VxTex.Fill(2, 0xFF8A5A36, 0.12); VxTex.Speck(2, 0xFF6E4528, 18);
+        } else if (b == Blk.Dirt) {
+            for (int t = 0; t < 3; t = t + 1) { VxTex.Fill(t, 0xFF8A5A36, 0.12); VxTex.Speck(t, 0xFF6E4528, 22); VxTex.Speck(t, 0xFFA77B4F, 12); }
+        } else if (b == Blk.Stone || b == Blk.Ore) {
+            for (int t = 0; t < 3; t = t + 1) {
+                VxTex.Fill(t, 0xFF8C9096, 0.08); VxTex.Speck(t, 0xFF70757C, 26); VxTex.Speck(t, 0xFFA5A9AF, 14);
+                int cx = VxTex.r.Range(16); int cy = VxTex.r.Range(16);
+                for (int k = 0; k < 7; k = k + 1) { VxTex.P(t, cx, cy, 0xFF5E6268); cx = cx + VxTex.r.Range(3) - 1; cy = cy + 1; }
+                if (b == Blk.Ore) {
+                    for (int k = 0; k < 4; k = k + 1) {
+                        int ox = 2 + VxTex.r.Range(11); int oy = 2 + VxTex.r.Range(11);
+                        VxTex.P(t, ox, oy, 0xFFB8F6FF); VxTex.P(t, ox + 1, oy, 0xFF5FD8E8); VxTex.P(t, ox, oy + 1, 0xFF5FD8E8);
+                        VxTex.P(t, ox + 1, oy + 1, 0xFF2BA7C4); VxTex.P(t, ox - 1, oy, 0xFF2BA7C4);
+                    }
+                }
+            }
+        } else if (b == Blk.Log) {
+            // 顶/底：年轮
+            for (int t = 0; t < 3; t = t + 2) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    for (int x = 0; x < 16; x = x + 1) {
+                        double d = Math.Sqrt((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5));
+                        int col = d > 7.0 ? 0xFF5E4026 : (((int)d) % 2 == 0 ? 0xFFC9A26A : 0xFFB08850);
+                        VxTex.P(t, x, y, VxTex.Jit(col, 0.05));
+                    }
+                }
+            }
+            for (int y = 0; y < 16; y = y + 1) {
+                for (int x = 0; x < 16; x = x + 1) {
+                    int col = (x % 4 == 0) ? 0xFF5A3C22 : ((x % 4 == 2) ? 0xFF7E5A36 : 0xFF6E4C2C);
+                    VxTex.P(1, x, y, VxTex.Jit(col, 0.08));
+                }
+            }
+        } else if (b == Blk.Leaves) {
+            for (int t = 0; t < 3; t = t + 1) {
+                VxTex.Fill(t, 0xFF3E8F3A, 0.15); VxTex.Speck(t, 0xFF2D6E2A, 40); VxTex.Speck(t, 0xFF5DB04E, 24);
+                VxTex.Speck(t, 0xFFE8F0A0, 3);
+            }
+        } else if (b == Blk.Sand) {
+            for (int t = 0; t < 3; t = t + 1) { VxTex.Fill(t, 0xFFE2D08C, 0.06); VxTex.Speck(t, 0xFFCDB874, 30); VxTex.Speck(t, 0xFFF2E4AE, 16); }
+        } else if (b == Blk.Planks) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    int row = y / 4;
+                    int col = row % 2 == 0 ? 0xFFC39457 : 0xFFB5874C;
+                    for (int x = 0; x < 16; x = x + 1) {
+                        int cc = (y % 4 == 3) ? 0xFF7A5630 : col;
+                        if ((x == (row * 5 + 3) % 16) && y % 4 != 3) { cc = 0xFF8A6238; }
+                        VxTex.P(t, x, y, VxTex.Jit(cc, 0.05));
+                    }
+                }
+            }
+        } else if (b == Blk.Brick) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    for (int x = 0; x < 16; x = x + 1) {
+                        int row = y / 4;
+                        int off = row % 2 == 0 ? 0 : 4;
+                        bool mortar = y % 4 == 3 || (x + off) % 8 == 7;
+                        VxTex.P(t, x, y, VxTex.Jit(mortar ? 0xFF6A717A : (row % 2 == 0 ? 0xFF9AA3AE : 0xFF8E97A2), 0.05));
+                    }
+                }
+            }
+        } else if (b == Blk.Glass) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    for (int x = 0; x < 16; x = x + 1) {
+                        bool edge = x == 0 || y == 0 || x == 15 || y == 15;
+                        int col = edge ? 0xF0E8FBFF : 0x55BFE8F2;
+                        if (!edge && (x + y == 6 || x + y == 7 || x + y == 12)) { col = 0xB0FFFFFF; }
+                        VxTex.P(t, x, y, col);
+                    }
+                }
+            }
+        } else if (b == Blk.Lamp) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    for (int x = 0; x < 16; x = x + 1) {
+                        bool frame = x <= 1 || y <= 1 || x >= 14 || y >= 14;
+                        double d = Math.Sqrt((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5));
+                        int col = frame ? 0xFF6E4C2C : G.Lerp(0xFFFFF6C8, 0xFFFFB040, Math.Min(1.0, d / 7.0));
+                        if (!frame && (x == 7 || x == 8) && y > 3 && y < 12) { col = 0xFFFFFFFF; }
+                        VxTex.P(t, x, y, col);
+                    }
+                }
+            }
+        } else if (b == Blk.Tile) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) {
+                    for (int x = 0; x < 16; x = x + 1) {
+                        int row = y / 4;
+                        double cx = ((x + (row % 2) * 2) % 4) - 1.5;
+                        bool shade = (y % 4) == 3 || (cx * cx + (y % 4) * 0.6 > 3.5);
+                        VxTex.P(t, x, y, VxTex.Jit(shade ? 0xFF8E3524 : 0xFFC8553A, 0.06));
+                    }
+                }
+            }
+        }
+        else if (b == Blk.Snow) {
+            VxTex.Fill(0, 0xFFF4F8FC, 0.03); VxTex.Speck(0, 0xFFE2ECF6, 26);
+            VxTex.Fill(1, 0xFF8A5A36, 0.12); VxTex.Speck(1, 0xFF6E4528, 18);
+            for (int x = 0; x < 16; x = x + 1) { int d = 4 + VxTex.r.Range(3); for (int y = 0; y < d; y = y + 1) { VxTex.P(1, x, y, VxTex.Jit(0xFFF4F8FC, 0.03)); } }
+            VxTex.Fill(2, 0xFF8A5A36, 0.12);
+        } else if (b == Blk.Ice) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) {
+                    bool edge = x == 0 || y == 0 || x == 15 || y == 15;
+                    int col = edge ? 0xE0D8F2FC : 0xA0A8DCF0;
+                    if (!edge && (x - y == 3 || x - y == 4 || x + y == 20)) { col = 0xD0FFFFFF; }
+                    VxTex.P(t, x, y, col);
+                } }
+            }
+        } else if (b == Blk.Sandstone) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) {
+                    int band = (y / 4) % 2 == 0 ? 0xFFD9B77A : 0xFFCCA86A;
+                    if (y % 4 == 3) { band = 0xFFB8925A; }
+                    if (t != 1) { band = (x + y) % 7 == 0 ? 0xFFCCA86A : 0xFFDDBE84; }
+                    VxTex.P(t, x, y, VxTex.Jit(band, 0.04));
+                } }
+            }
+        } else if (b == Blk.Blossom) {
+            for (int t = 0; t < 3; t = t + 1) { VxTex.Fill(t, 0xFFF4A6C8, 0.1); VxTex.Speck(t, 0xFFE07AA8, 34); VxTex.Speck(t, 0xFFFFE0EE, 24); VxTex.Speck(t, 0xFFFFFFFF, 6); }
+        } else if (b == Blk.Cloth) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) {
+                    int col = ((x + y) / 4) % 2 == 0 ? 0xFFE0406A : 0xFFF2F2F2;
+                    if ((x * 3 + y) % 5 == 0) { col = G.Lerp(col, 0xFF000000, 0.08); }
+                    VxTex.P(t, x, y, col);
+                } }
+            }
+        } else if (b == Blk.GoldBrick) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) {
+                    int row = y / 4; int off = row % 2 == 0 ? 0 : 4;
+                    bool mortar = y % 4 == 3 || (x + off) % 8 == 7;
+                    int col = mortar ? 0xFF9A7420 : ((x + y) % 6 == 0 ? 0xFFFFF0A0 : 0xFFE8B830);
+                    VxTex.P(t, x, y, VxTex.Jit(col, 0.04));
+                } }
+            }
+        } else if (b == Blk.Flower) {
+            for (int t = 0; t < 3; t = t + 1) {
+                VxTex.Fill(t, 0xFF4E9A34, 0.15); VxTex.Speck(t, 0xFF3A7A28, 30);
+                for (int k = 0; k < 6; k = k + 1) {
+                    int fx = 1 + VxTex.r.Range(13); int fy = 1 + VxTex.r.Range(13);
+                    int pc = k % 3 == 0 ? 0xFFE86A9A : (k % 3 == 1 ? 0xFFFFE066 : 0xFFFFFFFF);
+                    VxTex.P(t, fx, fy, 0xFFFFC83D); VxTex.P(t, fx + 1, fy, pc); VxTex.P(t, fx - 1, fy, pc); VxTex.P(t, fx, fy + 1, pc); VxTex.P(t, fx, fy - 1, pc);
+                }
+            }
+        } else if (b == Blk.Lantern) {
+            for (int t = 0; t < 3; t = t + 1) {
+                for (int y = 0; y < 16; y = y + 1) { for (int x = 0; x < 16; x = x + 1) {
+                    bool cap = y <= 2 || y >= 13;
+                    bool rib = x % 5 == 2;
+                    int col = cap ? 0xFF4A3020 : (rib ? 0xFFB8302A : G.Lerp(0xFFFFE6A0, 0xFFE8503A, Math.Min(1.0, Math.Abs(x - 7.5) / 7.5)));
+                    VxTex.P(t, x, y, col);
+                } }
+            }
+        }
+        // 4 倍放大
+        int W = 192; int H = 64;
+        int[] big = new int[W * H];
+        for (int y = 0; y < H; y = y + 1) {
+            for (int x = 0; x < W; x = x + 1) { big[y * W + x] = VxTex.px[(y / 4) * 48 + (x / 4)]; }
+        }
+        Canvas.ImageRegisterArgb(Blk.Key(b), big, W, H);
+    }
+
+    // HUD 图标：取侧面那一格贴成方块，顶部压一道高光
+    public static void Icon(double cx, double cy, double s, int b, double alpha) {
+        if (b <= 0) { return; }
+        int x0 = G.X(cx - s); int y0 = G.Y(cy - s); int w = G.S(s * 2);
+        G.c.BlitImage(Blk.Key(b), x0, y0, w, w, b == Blk.Grass ? 64 : 0, 0, 64, 64);
+        G.Rect(cx - s, cy - s, s * 2, s * 0.18, G.A(0x40FFFFFF, alpha));
+        G.Rect(cx - s, cy + s * 0.8, s * 2, s * 0.2, G.A(0x40000000, alpha));
+        G.RStroke(cx - s, cy - s, s * 2, s * 2, 2, G.A(0x90000000, alpha), 1.2);
+    }
+}

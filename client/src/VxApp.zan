@@ -1,0 +1,839 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Gui;
+using Game.Foundation.Gui;
+using Game.Graphics;
+using Game.Render3D;
+using Kit;
+
+// 立方世界 · 浮岛工坊：真 3D（GPU 后端）体素建造。
+// 卖点：四座浮岛、24 份岛民「全息蓝图委托」——挖材料、合成、照着发光的蓝图垒起来，浮岛逐渐长成村落；昼夜交替、岛民散步、魅力评分、创造平台。
+public partial class VxApp : IGuiHostLoop {
+    const int STitle = 0;
+    const int SPlay = 1;
+    const int SBoard = 2;
+    const int SCraft = 3;
+    const int SPause = 4;
+    const int SHelp = 5;
+    const int SDock = 6;
+    const int SAch = 7;
+    const int SSettings = 8;
+
+    GuiHost host;
+    int screen;
+    double time;
+    bool[] keys;
+    double mx; double my; bool clicked; bool lDown; bool rDown;
+    Kit.Fx fx;
+    VxMeta meta;
+    VxWorld world;
+    List<VxPlan> plans;
+    List<VxRecipe> recipes;
+    List<VxNpc> npcs;
+    KRng rng;
+    int sel;
+    bool hasSave;
+    double autosave; double playAcc;
+    double charmT; int charm; int charmStars;
+    double fadeT;
+    bool confirmReset; bool confirmNew;
+    int settingsBack;
+    double achToastT; int achToastId = -1;
+    bool creative;
+
+    // 玩家
+    double px; double py; double pz; double vy; double yaw; bool ground; double walkPh; double stepAcc;
+    bool hidePlayer;
+    double camYaw; double camYawCur; double camPitch = 0.55; double camDist = 9.0;
+    double camEX; double camEY; double camEZ; double pitchEff = 0.55;
+
+    // 目标
+    bool hasTarget; int tx; int ty; int tz; int tnx; int tny; int tnz;
+    double mineT; int mineX = -999; int mineY; int mineZ;
+    double placeCool;
+
+    // 庆祝 / 提示
+    double celebrateT; string celebrateName; int celebrateStars; string celebrateUnlock;
+    string toast; double toastT; int toastCol;
+
+    // 教学
+    bool tutF; bool tutPanel; double tutYaw0; double tutT;
+
+    // 3D 粒子
+    double[] qx; double[] qy; double[] qz; double[] qvx; double[] qvy; double[] qvz; double[] ql; int[] qc; int qn;
+    double[] cloudX; double[] cloudY; double[] cloudZ; double[] cloudS;
+    float[] sunDir; float[] sunCol; float[] amb;
+    double daylight = 1.0;
+
+    // 自测
+    string tour; int tourStep; double tourWait; bool smoke; string pendingShot; bool tourDone;
+
+    static int[] HotOrder = new int[] { Blk.Grass, Blk.Dirt, Blk.Stone, Blk.Log, Blk.Planks, Blk.Sand, Blk.Glass, Blk.Brick, Blk.Tile, Blk.Ore,
+        Blk.Lamp, Blk.Leaves, Blk.Sandstone, Blk.Cloth, Blk.GoldBrick, Blk.Lantern, Blk.Flower, Blk.Snow, Blk.Ice, Blk.Blossom };
+
+    public void Start(GuiHost h) {
+        this.host = h;
+        this.keys = new bool[512];
+        this.fx = new Kit.Fx();
+        this.rng = new KRng((int)(DateTime.GetCurrentUnixMilliseconds() % 100000L) + 11);
+        this.plans = VxPlans.Make();
+        this.recipes = VxRecipe.All();
+        this.meta = new VxMeta(this.plans.Count);
+        this.world = new VxWorld();
+        this.npcs = new List<VxNpc>();
+        this.qx = new double[300]; this.qy = new double[300]; this.qz = new double[300];
+        this.qvx = new double[300]; this.qvy = new double[300]; this.qvz = new double[300]; this.ql = new double[300]; this.qc = new int[300];
+        KRng r = new KRng(5);
+        this.cloudX = new double[40]; this.cloudY = new double[40]; this.cloudZ = new double[40]; this.cloudS = new double[40];
+        for (int i = 0; i < 40; i = i + 1) {
+            double a = r.Unit() * Math.PI * 2; double d = 20 + r.Unit() * 110;
+            this.cloudX[i] = 28 + Math.Cos(a) * d; this.cloudZ[i] = 29 + Math.Sin(a) * d;
+            this.cloudY[i] = i < 28 ? -4 + r.Unit() * 7 : 34 + r.Unit() * 10;
+            this.cloudS[i] = 4 + r.Unit() * 9;
+        }
+        this.sunDir = new float[] { 0.45f, 0.85f, 0.30f, -0.5f, 0.25f, -0.6f };
+        this.sunCol = new float[] { 0.70f, 0.66f, 0.56f, 0.10f, 0.13f, 0.20f };
+        this.amb = new float[] { 0.36f, 0.38f, 0.45f };
+        Kit.Sfx.Init("zan-voxel");
+        VxAudio.Init();
+        VxAudio.SetVolumes(this.meta.musicVol / 10.0, this.meta.sfxVol / 10.0);
+        this.hasSave = this.meta.Started() && File.Exists(this.meta.WorldPath(0));
+        this.tour = Environment.GetEnvironmentVariable("VX_TOUR");
+        this.smoke = Environment.GetEnvironmentVariable("VX_SMOKE") == "1";
+        if (this.hasSave) { this.EnterIsland(this.meta.island, false); } else { this.world.Generate(20261127, 0); this.ResetPlayer(); this.SpawnNpcs(); }
+        this.screen = STitle;
+        VxAudio.MusicOn();
+        if (this.smoke) { this.Smoke(h); return; }
+        if (this.tour != null && this.tour != "" && Snap.Offscreen()) {
+            int guard = 0;
+            while (!this.tourDone && guard < 30000) {
+                guard = guard + 1;
+                this.Advance(h, 1.0 / 60.0); this.Tour(h);
+                if (this.pendingShot != null) { this.OffShot(h); }
+            }
+            h.RequestStop();
+        }
+    }
+    void OffShot(GuiHost h) {
+        Canvas c = h.App().canvas;
+        CDraw.StageViewport(c, h.App().ContentTop(), 1280, 720, 0xFF000000);
+        this.Frame(c, h.StageWidth(), h.StageHeight());
+        c.WritePixels(this.tour + "/" + this.pendingShot + ".zpx", 0, 0, c.Width(), c.Height());
+        this.pendingShot = null;
+    }
+
+    // ---------------- 岛屿与存档 ----------------
+    void NewGame() {
+        this.meta.ResetAll();
+        for (int i = 0; i < Blk.Count; i = i + 1) { this.meta.inv[i] = 0; }
+        this.meta.inv[Blk.Stone] = 6; this.meta.inv[Blk.Dirt] = 4;
+        this.world.Generate(20261127 + (int)(DateTime.GetCurrentUnixMilliseconds() % 1000L), 0);
+        this.meta.island = 0;
+        this.creative = false;
+        this.sel = Blk.Stone;
+        this.ResetPlayer();
+        this.SpawnNpcs();
+        this.SaveGame();
+        this.hasSave = true;
+    }
+    void ResetPlayer() {
+        this.px = VxWorld.SpawnX + 0.5; this.pz = VxWorld.SpawnZ + 0.5;
+        this.py = this.world.SurfaceY(VxWorld.SpawnX, VxWorld.SpawnZ) + 1.01;
+        this.vy = 0;
+        this.camYaw = Math.PI; this.camYawCur = Math.PI; this.yaw = Math.PI;
+    }
+    void SaveGame() {
+        this.world.SaveTo(this.meta.WorldPath(this.meta.island));
+        this.meta.st.SetInt("px", (int)(this.px * 100)); this.meta.st.SetInt("py", (int)(this.py * 100)); this.meta.st.SetInt("pz", (int)(this.pz * 100));
+        this.meta.st.SetInt("sel", this.sel);
+        this.meta.Save();
+    }
+    // 读入（或首次生成）某座岛
+    void EnterIsland(int isl, bool fromTravel) {
+        if (fromTravel && this.hasSave) { this.SaveGame(); }
+        this.meta.island = isl;
+        this.creative = isl == 4;
+        if (!this.world.LoadFrom(this.meta.WorldPath(isl))) { this.world.Generate(20261127 + isl * 977, isl); this.world.SaveTo(this.meta.WorldPath(isl)); }
+        this.world.biome = isl;
+        this.ResetPlayer();
+        if (!fromTravel) {
+            this.sel = this.meta.st.GetInt("sel", Blk.Stone);
+            int sx = this.meta.st.GetInt("px", -1);
+            if (sx > 0) { this.px = sx / 100.0; this.py = this.meta.st.GetInt("py", 2000) / 100.0 + 0.02; this.pz = this.meta.st.GetInt("pz", 0) / 100.0; }
+        }
+        this.SpawnNpcs();
+        this.charmT = 0;
+        if (fromTravel) { this.meta.Add("travels", 1); this.Toast("抵达 " + VxWorld.BiomeNames[isl], 0xFFFFE08A); this.fadeT = 0.6; }
+    }
+    void SpawnNpcs() {
+        this.npcs.Clear();
+        if (this.meta.island > 3) { return; }
+        KRng r = new KRng(31 + this.meta.island);
+        for (int i = this.meta.island * 6; i < this.meta.island * 6 + 6; i = i + 1) { this.npcs.Add(new VxNpc(i, this.plans[i].client, this.world, r)); }
+    }
+
+    int ActivePlan() { return this.meta.ActivePlan(this.meta.island); }
+    int Inv(int t) { return this.creative ? 999 : this.meta.inv[t]; }
+    void Toast(string s, int col) { this.toast = s; this.toastT = 2.6; this.toastCol = col; }
+    void Go(int s) { this.screen = s; this.confirmReset = false; this.confirmNew = false; this.lDown = false; }
+
+    // ---------------- 输入 ----------------
+    public void Event(GuiHost h, int kind, int code) {
+        if (kind == 9) { for (int i = 0; i < this.keys.Length; i = i + 1) { this.keys[i] = false; } this.lDown = false; this.rDown = false; }
+        if (kind == 2) {
+            if (code == 0) { this.clicked = true; this.lDown = true; this.placeCool = 0; }
+            if (code == 1) { this.rDown = true; }
+        }
+        if (kind == 3) {
+            if (code == 0) { this.lDown = false; }
+            if (code == 1) { this.rDown = false; this.mineT = 0; }
+        }
+        if (kind == 4 && code >= 0 && code < 512) { this.keys[code] = true; this.OnKey(h, code); }
+        if (kind == 5 && code >= 0 && code < 512) { this.keys[code] = false; }
+    }
+    bool K(int c) { return this.keys[c]; }
+
+    void OnKey(GuiHost h, int code) {
+        if (code == 77) { Kit.Sfx.ToggleMute(); return; }
+        if (this.screen == STitle) {
+            if (code == 13) { this.Play(); }
+            if (code == 27) { h.RequestStop(); }
+            return;
+        }
+        if (code == 27) {
+            if (this.screen == SPlay) { this.Go(SPause); this.SaveGame(); }
+            else if (this.screen == SSettings && this.settingsBack == SPause) { this.Go(SPause); }
+            else { this.Go(SPlay); }
+            Kit.Sfx.Button();
+            return;
+        }
+        if (code == 9 || code == 66) { this.Go(this.screen == SBoard ? SPlay : SBoard); Kit.Sfx.Button(); return; }
+        if (code == 67) { this.Go(this.screen == SCraft ? SPlay : SCraft); Kit.Sfx.Button(); return; }
+        if (code == 80) { this.Go(this.screen == SDock ? SPlay : SDock); Kit.Sfx.Button(); return; }
+        if (code == 72) { this.Go(this.screen == SHelp ? SPlay : SHelp); return; }
+        if (this.screen != SPlay) { return; }
+        if (code >= 49 && code <= 57) { this.Select(VxApp.HotOrder[code - 49]); }
+        if (code == 48) { this.Select(VxApp.HotOrder[9]); }
+        if (code == 188 || code == 219) { this.CycleSel(-1); }
+        if (code == 190 || code == 221) { this.CycleSel(1); }
+        if (code == 81) { this.camYaw = this.camYaw + Math.PI / 4; }
+        if (code == 69) { this.camYaw = this.camYaw - Math.PI / 4; }
+        if (code == 82) { this.camPitch = Math.Min(1.25, this.camPitch + 0.15); }
+        if (code == 84) { this.camPitch = Math.Max(0.15, this.camPitch - 0.15); }
+        if (code == 70) { this.SmartPick(); }
+        if (code == 90) { this.camDist = Math.Max(5, this.camDist - 1.5); }
+        if (code == 88) { this.camDist = Math.Min(16, this.camDist + 1.5); }
+    }
+    void Select(int b) { this.sel = b; Kit.Sfx.Tick(); }
+    void CycleSel(int d) {
+        int n = VxApp.HotOrder.Length; int idx = 0;
+        for (int i = 0; i < n; i = i + 1) { if (VxApp.HotOrder[i] == this.sel) { idx = i; } }
+        this.Select(VxApp.HotOrder[(idx + d + n) % n]);
+    }
+
+    void SmartPick() {
+        int ap = this.ActivePlan();
+        this.tutF = true;
+        if (ap < 0 || !this.hasTarget) { return; }
+        VxPlan p = this.plans[ap];
+        int want = p.Want(this.tx + this.tnx, this.ty + this.tny, this.tz + this.tnz);
+        if (want < 0) { want = p.Want(this.tx, this.ty, this.tz); }
+        if (want > 0) { this.Select(want); this.Toast("已选择 " + Blk.Names[want] + (this.Inv(want) > 0 ? "" : "（背包里没有）"), 0xFFBFF5FF); }
+    }
+
+    void Play() {
+        if (!this.hasSave) { this.NewGame(); }
+        this.Go(SPlay);
+        this.fadeT = 0.5;
+        Kit.Sfx.Button();
+        this.tutYaw0 = this.camYaw;
+        int ap = this.ActivePlan();
+        if (ap >= 0 && this.meta.tutorialDone) { this.Toast("当前委托：" + this.plans[ap].name, 0xFFFFE08A); }
+    }
+
+    // ---------------- 更新 ----------------
+    public void FixedUpdate(GuiHost h, int dt) { }
+    public void Update(GuiHost h, int dms) {
+        double dt = Math.Min(0.05, Math.Max(0.001, dms / 1000.0));
+        this.mx = G.MouseX(h.MouseX()); this.my = G.MouseY(h.MouseY());
+        if (this.tour != null && this.tour != "") { return; }
+        this.Advance(h, dt);
+    }
+    void Advance(GuiHost h, double dt) {
+        this.time = this.time + dt;
+        this.fx.Update(dt);
+        if (this.toastT > 0) { this.toastT = this.toastT - dt; }
+        if (this.celebrateT > 0) { this.celebrateT = this.celebrateT - dt; }
+        if (this.fadeT > 0) { this.fadeT = this.fadeT - dt; }
+        if (this.achToastT > 0) { this.achToastT = this.achToastT - dt; }
+        if (this.achToastT <= 0 && this.meta.newlyUnlocked.Count > 0) {
+            this.achToastId = this.meta.newlyUnlocked[0]; this.meta.newlyUnlocked.RemoveAt(0); this.achToastT = 3.2; Kit.Sfx.Coin();
+        }
+        for (int i = 0; i < 40; i = i + 1) { this.cloudX[i] = this.cloudX[i] + dt * 0.6; if (this.cloudX[i] > 150) { this.cloudX[i] = -95; } }
+        this.UpdateParts(dt);
+        if (this.meta.dayCycle && this.screen != STitle) { this.meta.dayT = this.meta.dayT + dt / 600.0; if (this.meta.dayT >= 1) { this.meta.dayT = this.meta.dayT - 1; } }
+        for (int i = 0; i < this.npcs.Count; i = i + 1) { this.npcs[i].Update(this.world, dt, this.rng, this.px, this.pz); }
+        if (this.screen == STitle) { this.camYawCur = this.camYawCur + dt * 0.08; return; }
+        if (this.screen != SPlay) { return; }
+        this.playAcc = this.playAcc + dt;
+        if (this.playAcc >= 10) { this.playAcc = this.playAcc - 10; this.meta.Add("playSec", 10); }
+        if (this.ActivePlan() >= 0 && this.celebrateT <= 0) { this.meta.planTime = this.meta.planTime + dt; }
+        this.autosave = this.autosave + dt;
+        if (this.autosave > 30) { this.autosave = 0; this.SaveGame(); }
+        this.charmT = this.charmT - dt;
+        if (this.charmT <= 0) {
+            this.charmT = 2.0;
+            this.charm = this.world.Charm(this.meta.island <= 3 ? this.meta.DoneOn(this.meta.island) : 0);
+            this.charmStars = VxWorld.CharmStars(this.charm);
+            this.meta.Max("charm", this.charmStars);
+        }
+        this.MovePlayer(dt);
+        this.UpdateTarget();
+        this.Interact(dt);
+        this.MeetNpcs();
+        if (!this.meta.tutorialDone) { this.TutorialStep(dt); }
+    }
+    bool IsNight() { return this.daylight < 0.35; }
+
+    void MeetNpcs() {
+        for (int i = 0; i < this.npcs.Count; i = i + 1) {
+            VxNpc n = this.npcs[i];
+            double dx = n.x - this.px; double dz = n.z - this.pz;
+            if (dx * dx + dz * dz < 9 && (this.meta.npcMet & (1 << n.plan)) == 0) {
+                this.meta.npcMet = this.meta.npcMet | (1 << n.plan);
+                this.meta.CheckAch();
+                Kit.Sfx.Tick();
+            }
+        }
+    }
+
+    void MovePlayer(double dt) {
+        double d = this.camYaw - this.camYawCur;
+        this.camYawCur = this.camYawCur + d * Math.Min(1, dt * 10);
+        double fx = Math.Sin(this.camYawCur); double fz = Math.Cos(this.camYawCur);
+        double rx = -fz; double rz = fx;
+        double mvx = 0; double mvz = 0;
+        if (this.K(87) || this.K(38)) { mvx = mvx + fx; mvz = mvz + fz; }
+        if (this.K(83) || this.K(40)) { mvx = mvx - fx; mvz = mvz - fz; }
+        if (this.K(68) || this.K(39)) { mvx = mvx + rx; mvz = mvz + rz; }
+        if (this.K(65) || this.K(37)) { mvx = mvx - rx; mvz = mvz - rz; }
+        double ml = Math.Sqrt(mvx * mvx + mvz * mvz);
+        double speed = (this.K(16) || this.K(160)) ? 6.4 : 4.3;
+        if (this.creative) { speed = speed * 1.4; }
+        bool moving = ml > 0.01;
+        if (moving) {
+            mvx = mvx / ml * speed; mvz = mvz / ml * speed;
+            double ty2 = Math.Atan2(mvx, mvz);
+            double dy = ty2 - this.yaw;
+            while (dy > Math.PI) { dy = dy - 2 * Math.PI; }
+            while (dy < -Math.PI) { dy = dy + 2 * Math.PI; }
+            this.yaw = this.yaw + dy * Math.Min(1, dt * 12);
+            this.walkPh = this.walkPh + dt * speed * 2.2;
+        } else { this.walkPh = this.walkPh * 0.8; }
+        double hw = 0.3; double hh = 1.75;
+        double nx = this.px + mvx * dt;
+        bool blockedX = this.world.BoxHit(nx - hw, this.py, this.pz - hw, nx + hw, this.py + hh, this.pz + hw);
+        if (!blockedX) { this.px = nx; }
+        double nz = this.pz + mvz * dt;
+        bool blockedZ = this.world.BoxHit(this.px - hw, this.py, nz - hw, this.px + hw, this.py + hh, nz + hw);
+        if (!blockedZ) { this.pz = nz; }
+        if ((blockedX || blockedZ) && this.ground && moving) {
+            double sx = this.px + (blockedX ? mvx * dt : 0); double sz = this.pz + (blockedZ ? mvz * dt : 0);
+            if (!this.world.BoxHit(sx - hw, this.py + 1.05, sz - hw, sx + hw, this.py + 1.05 + hh, sz + hw)) { this.vy = 7.4; this.ground = false; }
+        }
+        if (this.creative && this.K(32)) { this.vy = 6.5; this.ground = false; }
+        else if (this.K(32) && this.ground) { this.vy = 7.6; this.ground = false; VxAudio.Jump(); this.meta.Add("jumps", 1); }
+        this.vy = this.vy - (this.creative ? 14 : 24) * dt;
+        if (this.vy < -30) { this.vy = -30; }
+        double ny = this.py + this.vy * dt;
+        if (this.world.BoxHit(this.px - hw, ny, this.pz - hw, this.px + hw, ny + hh, this.pz + hw)) {
+            if (this.vy < 0) { this.py = Math.Floor(ny) + 1.0; this.ground = true; }
+            else { this.py = Math.Floor(ny + hh) - hh - 0.001; }
+            this.vy = 0;
+        } else { this.py = ny; this.ground = false; }
+        if (this.py > VxWorld.H + 6) { this.py = VxWorld.H + 6; this.vy = 0; }
+        if (moving && this.ground) {
+            this.stepAcc = this.stepAcc + dt * speed;
+            if (this.stepAcc > 1.6) { this.stepAcc = 0; VxAudio.Step(); }
+        }
+        if (this.py < -18) {
+            this.ResetPlayer();
+            this.Toast("掉进云海了……已回到村口", 0xFFBFE8F2);
+            this.meta.Add("falls", 1);
+            Kit.Sfx.Lose();
+        }
+    }
+
+    void UpdateTarget() {
+        this.hasTarget = false;
+        if (this.my > 720 - 96 && this.mx > 640 - 520 && this.mx < 640 + 520) { return; }
+        Cam.Ray(this.mx, this.my);
+        if (this.world.Raycast(this.camEX, this.camEY, this.camEZ, Cam.dx, Cam.dy, Cam.dz, 40)) {
+            double cx = this.world.hx + 0.5 - this.px; double cy = this.world.hy + 0.5 - (this.py + 1.5); double cz = this.world.hz + 0.5 - this.pz;
+            double reach = this.creative ? 12 : 7.5;
+            if (cx * cx + cy * cy + cz * cz <= reach * reach) {
+                this.hasTarget = true;
+                this.tx = this.world.hx; this.ty = this.world.hy; this.tz = this.world.hz;
+                this.tnx = this.world.nx; this.tny = this.world.ny; this.tnz = this.world.nz;
+            }
+        }
+    }
+
+    void Interact(double dt) {
+        if (this.placeCool > 0) { this.placeCool = this.placeCool - dt; }
+        if (this.lDown && this.placeCool <= 0 && this.hasTarget) {
+            this.placeCool = this.creative ? 0.15 : 0.22;
+            this.TryPlace(this.tx + this.tnx, this.ty + this.tny, this.tz + this.tnz);
+        }
+        if (this.rDown && this.hasTarget) {
+            if (this.tx != this.mineX || this.ty != this.mineY || this.tz != this.mineZ) { this.mineX = this.tx; this.mineY = this.ty; this.mineZ = this.tz; this.mineT = 0; }
+            int b = this.world.Get(this.tx, this.ty, this.tz);
+            double hard = this.creative ? 0.08 : Blk.Hard[b];
+            double before = this.mineT;
+            this.mineT = this.mineT + dt;
+            if ((int)(before / 0.18) != (int)(this.mineT / 0.18)) { VxAudio.Hit(); this.Burst(this.tx + 0.5, this.ty + 0.5, this.tz + 0.5, 2, Blk.Colors[b], 2); }
+            if (this.mineT >= hard) { this.Mine(this.tx, this.ty, this.tz); this.mineT = 0; this.mineX = -999; }
+        } else if (!this.rDown) { this.mineT = 0; }
+    }
+
+    bool TryPlace(int x, int y, int z) {
+        if (!this.world.In(x, y, z) || y >= VxWorld.H - 1) { this.Deny("太高了"); return false; }
+        if (this.world.Get(x, y, z) != 0) { return false; }
+        if (this.Inv(this.sel) <= 0) { this.Deny(Blk.Names[this.sel] + "不够了——挖一些或去工作台合成（C）"); return false; }
+        double hw = 0.3;
+        if (x + 1 > this.px - hw && x < this.px + hw && z + 1 > this.pz - hw && z < this.pz + hw && y + 1 > this.py && y < this.py + 1.75) { return false; }
+        this.world.Set(x, y, z, this.sel);
+        if (!this.creative) { this.meta.inv[this.sel] = this.meta.inv[this.sel] - 1; }
+        if (Blk.Translucent(this.sel)) { VxAudio.Glass(); } else { VxAudio.Place(); }
+        this.Burst(x + 0.5, y + 0.1, z + 0.5, 6, 0xFFEFE6D0, 2.5);
+        if (!this.smoke) {
+            this.meta.Add("placed", 1);
+            if (this.creative) { this.meta.Add("creative", 1); }
+            if (this.sel == Blk.Lamp || this.sel == Blk.Lantern) { this.meta.Add("lights", 1); }
+            if (this.sel == Blk.Flower) { this.meta.Add("flowers", 1); }
+            if (this.sel == Blk.Glass || this.sel == Blk.Ice) { this.meta.Add("glass", 1); }
+            if (this.IsNight()) { this.meta.Add("night", 1); if (this.meta.DailyAdd(3, 0, 1)) { this.DailyDone(); } }
+            if (this.meta.DailyAdd(0, this.sel, 1)) { this.DailyDone(); }
+        }
+        this.CheckPlan(x, y, z);
+        this.charmT = Math.Min(this.charmT, 0.3);
+        return true;
+    }
+    void DailyDone() { Kit.Sfx.Win(); this.Toast("每日委托完成！获得 晶矿×3 晶灯×2 原木×4", 0xFFFFE08A); this.fx.Confetti(640, 720, 80, 900); }
+    void Deny(string why) {
+        if (this.toastT < 1.6 || this.toast != why) { this.Toast(why, 0xFFFF9A8A); }
+        VxAudio.Deny();
+    }
+
+    void Mine(int x, int y, int z) {
+        int b = this.world.Get(x, y, z);
+        if (b == 0 || y <= 0) { return; }
+        this.world.Set(x, y, z, 0);
+        if (!this.creative) { this.meta.inv[b] = this.meta.inv[b] + 1; }
+        VxAudio.Break();
+        this.Burst(x + 0.5, y + 0.5, z + 0.5, 14, Blk.Colors[b], 4);
+        if (!this.creative && Cam.Project(x + 0.5, y + 1.0, z + 0.5)) { this.fx.Text(Cam.sx, Cam.sy, "+1 " + Blk.Names[b], 0xFFFFFFFF, 18); }
+        if (!this.smoke) {
+            this.meta.Add("mined", 1);
+            if (b == Blk.Stone) { this.meta.Add("minedStone", 1); }
+            if (this.meta.DailyAdd(1, 0, 1)) { this.DailyDone(); }
+        }
+        this.CheckPlan(x, y, z);
+    }
+
+    void CheckPlan(int x, int y, int z) {
+        int ap = this.ActivePlan();
+        if (ap < 0) { return; }
+        VxPlan p = this.plans[ap];
+        int want = p.Want(x, y, z);
+        if (want < 0) { return; }
+        if (this.world.Get(x, y, z) == want) { Kit.Sfx.Note(Math.Min(13, p.Done(this.world) * 14 / Math.Max(1, p.Count()))); }
+        if (p.Done(this.world) == p.Count()) { this.Complete(ap); }
+    }
+
+    void Complete(int ap) {
+        VxPlan p = this.plans[ap];
+        int st = this.meta.planTime <= p.par ? 3 : (this.meta.planTime <= p.par * 2 ? 2 : 1);
+        this.meta.stars[ap] = st;
+        for (int i = 0; i + 1 < p.reward.Length; i = i + 2) { this.meta.inv[p.reward[i]] = this.meta.inv[p.reward[i]] + p.reward[i + 1]; }
+        this.celebrateT = 4.5; this.celebrateName = p.name; this.celebrateStars = st; this.celebrateUnlock = p.unlock;
+        this.meta.planTime = 0;
+        Kit.Sfx.Win(); Kit.Sfx.Stamp();
+        this.fx.Confetti(640, 720, 160, 1100);
+        double cx = p.ox + 1.5; double cz = p.oz + 1.5;
+        for (int k = 0; k < 40; k = k + 1) { this.Burst(cx, p.oy + 2, cz, 1, Blk.Colors[1 + k % 20], 8); }
+        this.meta.CheckAch();
+        this.charmT = 0;
+        this.SaveGame();
+    }
+
+    void Craft(VxRecipe rc, int times) {
+        int made = 0;
+        for (int k = 0; k < times; k = k + 1) {
+            if (this.meta.inv[rc.inA] < rc.nA) { break; }
+            if (rc.inB > 0 && this.meta.inv[rc.inB] < rc.nB) { break; }
+            this.meta.inv[rc.inA] = this.meta.inv[rc.inA] - rc.nA;
+            if (rc.inB > 0) { this.meta.inv[rc.inB] = this.meta.inv[rc.inB] - rc.nB; }
+            this.meta.inv[rc.outT] = this.meta.inv[rc.outT] + rc.outN;
+            made = made + 1;
+        }
+        if (made > 0) {
+            VxAudio.Craft(); this.Toast("合成 " + Blk.Names[rc.outT] + " ×" + Convert.ToString(made * rc.outN), 0xFFB9F6CA);
+            this.meta.Add("crafts", made);
+            if (this.meta.DailyAdd(2, 0, made)) { this.DailyDone(); }
+        } else { this.Deny("材料不够"); }
+    }
+
+    // ---------------- 教学 ----------------
+    static string[] TutText = new string[] {
+        "用 W A S D 走路，走到远处发光的工地光柱旁",
+        "按 Q / E 转动镜头，看看四周",
+        "鼠标右键按住，挖下一块石头（石堆或地表下面都有）",
+        "按数字键 3 选中石头（也可以直接点下方背包栏）",
+        "鼠标左键在发光的全息蓝图格子里放石头",
+        "瞄准一个蓝图格，按 F 自动选中它要的材料",
+        "按 Tab 看委托簿，按 C 打开工作台",
+        "学会了！照着蓝图把石台建完吧" };
+    void TutorialStep(double dt) {
+        if (this.meta.island != 0) { return; }
+        this.tutT = this.tutT + dt;
+        int s = this.meta.tutStep;
+        bool done = false;
+        VxPlan p0 = this.plans[0];
+        if (s == 0) { double dx = VxWorld.PlotX[0] + 0.5 - this.px; double dz = VxWorld.PlotZ[0] + 0.5 - this.pz; done = dx * dx + dz * dz < 64; }
+        else if (s == 1) { done = Math.Abs(this.camYaw - this.tutYaw0) > 0.5; }
+        else if (s == 2) { done = this.meta.Stat("minedStone") > 0 || this.meta.inv[Blk.Stone] > 6; }
+        else if (s == 3) { done = this.sel == Blk.Stone; }
+        else if (s == 4) { done = p0.Done(this.world) >= 1; }
+        else if (s == 5) { done = this.tutF; }
+        else if (s == 6) { done = this.tutPanel; }
+        else if (s == 7) { if (this.tutT > 4) { this.meta.tutorialDone = true; this.meta.Save(); } return; }
+        if (done) {
+            this.meta.tutStep = s + 1; this.tutT = 0;
+            if (s + 1 == 2) { this.tutYaw0 = this.camYaw; }
+            Kit.Sfx.Coin();
+            this.fx.Text(640, 250, "✓ 完成", 0xFF7CFF8A, 28);
+        }
+    }
+
+    // ---------------- 粒子 ----------------
+    void Burst(double x, double y, double z, int n, int col, double sp) {
+        KRng r = this.fx.rng;
+        for (int i = 0; i < n; i = i + 1) {
+            int k = this.qn; this.qn = (this.qn + 1) % 300;
+            this.qx[k] = x + (r.Unit() - 0.5) * 0.6; this.qy[k] = y + (r.Unit() - 0.5) * 0.6; this.qz[k] = z + (r.Unit() - 0.5) * 0.6;
+            this.qvx[k] = (r.Unit() - 0.5) * sp; this.qvy[k] = r.Unit() * sp; this.qvz[k] = (r.Unit() - 0.5) * sp;
+            this.ql[k] = 0.5 + r.Unit() * 0.5; this.qc[k] = col;
+        }
+    }
+    void UpdateParts(double dt) {
+        for (int i = 0; i < 300; i = i + 1) {
+            if (this.ql[i] <= 0) { continue; }
+            this.ql[i] = this.ql[i] - dt;
+            this.qvy[i] = this.qvy[i] - 14 * dt;
+            this.qx[i] = this.qx[i] + this.qvx[i] * dt; this.qy[i] = this.qy[i] + this.qvy[i] * dt; this.qz[i] = this.qz[i] + this.qvz[i] * dt;
+        }
+    }
+
+    // ---------------- 渲染 ----------------
+    public void Render(GuiHost h, Canvas c, double alpha) {
+        if (this.tour != null && this.tour != "" && !Snap.Offscreen()) { this.Advance(h, 1.0 / 60.0); this.Tour(h); }
+        this.Frame(c, h.StageWidth(), h.StageHeight());
+        if (this.pendingShot != null) { Snap.Window(this.tour + "/" + this.pendingShot + ".png"); this.pendingShot = null; }
+    }
+
+    void Frame(Canvas c, int sw, int sh) {
+        this.Draw3D(c);
+        Canvas ov = Overlay.Begin(c);
+        G.Begin(ov, sw, sh);
+        Ui.Begin(this.mx, this.my, this.clicked, false, this.time);
+        this.clicked = false;
+        if (this.screen == STitle) { this.DrawTitle(); }
+        else {
+            this.DrawHud();
+            if (this.screen == SBoard) { this.tutPanel = true; this.DrawBoard(); }
+            if (this.screen == SCraft) { this.tutPanel = true; this.DrawCraft(); }
+            if (this.screen == SPause) { this.DrawPause(); }
+            if (this.screen == SHelp) { this.DrawHelp(); }
+            if (this.screen == SDock) { this.DrawDock(); }
+            if (this.screen == SAch) { this.DrawAch(); }
+            if (this.screen == SSettings) { this.DrawSettings(); }
+        }
+        if (this.screen == STitle && (this.settingsOpenFromTitle || this.achOpenFromTitle)) { if (this.settingsOpenFromTitle) { this.DrawSettings(); } else { this.DrawAch(); } }
+        this.fx.Draw();
+        this.fx.DrawFlash();
+        this.DrawAchToast();
+        if (this.fadeT > 0) { G.Rect(-G.ox, -G.oy, G.stageW, G.stageH, G.A(0xFF0A1420, Math.Min(1.0, this.fadeT * 2))); }
+        Overlay.End(c);
+    }
+    bool settingsOpenFromTitle; bool achOpenFromTitle;
+
+    // 昼夜：dayT 0..1，0.25 正午，0.75 午夜
+    void DayLight() {
+        double t = this.meta.dayT;
+        if (!this.meta.dayCycle || this.screen == STitle) { t = 0.3; }
+        double sunH = Math.Sin((t + 0.0) * Math.PI * 2);        // >0 白天
+        double d = sunH * 2.5 + 0.35;
+        if (d < 0) { d = 0; }
+        if (d > 1) { d = 1; }
+        this.daylight = d;
+        double ang = t * Math.PI * 2;
+        double sx = Math.Cos(ang) * 0.6; double sy = Math.Max(0.15, Math.Abs(Math.Sin(ang))); double sz = 0.45;
+        this.sunDir[0] = (float)sx; this.sunDir[1] = (float)sy; this.sunDir[2] = (float)sz;
+        double dusk = Math.Max(0.0, 1.0 - Math.Abs(sunH) * 4);
+        this.sunCol[0] = (float)((0.70 + 0.15 * dusk) * d + 0.10 * (1 - d)); this.sunCol[1] = (float)((0.66 - 0.06 * dusk) * d + 0.12 * (1 - d)); this.sunCol[2] = (float)((0.56 - 0.16 * dusk) * d + 0.22 * (1 - d));
+        this.amb[0] = (float)(0.36 * d + 0.20 * (1 - d)); this.amb[1] = (float)(0.38 * d + 0.22 * (1 - d)); this.amb[2] = (float)(0.45 * d + 0.34 * (1 - d));
+    }
+
+    void Draw3D(Canvas c) {
+        VxTex.Ensure(c);
+        this.world.Rebuild();
+        this.DayLight();
+        double hx; double hy; double hz;
+        double yawC = this.camYawCur;
+        double pitch = this.camPitch; double dist = this.camDist;
+        if (this.screen == STitle) { hx = 28; hy = 16; hz = 29; pitch = 0.42; dist = 46; }
+        else { hx = this.px; hy = this.py + 1.6; hz = this.pz; }
+        if (this.screen != STitle) {
+            double want = pitch;
+            for (int k = 0; k < 8; k = k + 1) {
+                double pp = pitch + k * 0.12;
+                if (pp > 1.4) { pp = 1.4; }
+                want = pp;
+                double ddx = -Math.Sin(yawC) * Math.Cos(pp); double ddy = Math.Sin(pp); double ddz = -Math.Cos(yawC) * Math.Cos(pp);
+                if (!this.world.Raycast(hx, hy, hz, ddx, ddy, ddz, dist + 0.5)) { break; }
+            }
+            this.pitchEff = this.pitchEff + (want - this.pitchEff) * 0.12;
+            if (this.pitchEff < pitch) { this.pitchEff = pitch; }
+            pitch = this.pitchEff;
+        }
+        double ex = hx - Math.Sin(yawC) * Math.Cos(pitch) * dist;
+        double ey = hy + Math.Sin(pitch) * dist;
+        double ez = hz - Math.Cos(yawC) * Math.Cos(pitch) * dist;
+        if (this.screen != STitle) {
+            double ddx = ex - hx; double ddy = ey - hy; double ddz = ez - hz;
+            double dl = Math.Sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+            if (this.world.Raycast(hx, hy, hz, ddx / dl, ddy / dl, ddz / dl, dl) && this.world.hitDist < dl) {
+                double k = Math.Max(1.5, this.world.hitDist - 0.4) / dl;
+                ex = hx + ddx * k; ey = hy + ddy * k; ez = hz + ddz * k;
+            }
+        }
+        this.camEX = ex; this.camEY = ey; this.camEZ = ez;
+        double cdx = ex - hx; double cdy = ey - hy; double cdz = ez - hz;
+        this.hidePlayer = Math.Sqrt(cdx * cdx + cdy * cdy + cdz * cdz) < 3.0;
+        Cam.Begin(c, ex, ey, ez, hx, hy, hz, 60, 400);
+        int W = c.Width(); int H = c.Height();
+        double d = this.daylight;
+        double dusk = Math.Max(0.0, 1.0 - Math.Abs(Math.Sin(this.meta.dayT * Math.PI * 2)) * 4);
+        if (this.screen == STitle || !this.meta.dayCycle) { dusk = 0; }
+        int top = G.Lerp(G.Lerp(0xFF0B1030, 0xFF5FA8E8, d), 0xFF6A5AA0, dusk * 0.6);
+        int mid = G.Lerp(G.Lerp(0xFF1E2A50, 0xFFCDE8F6, d), 0xFFFFB27A, dusk * 0.8);
+        int bot = G.Lerp(G.Lerp(0xFF2A3660, 0xFFF4F8FA, d), 0xFFFFD6A8, dusk * 0.6);
+        c.FillVGrad(0, 0, W, H * 6 / 10, top, mid);
+        c.FillVGrad(0, H * 6 / 10, W, H - H * 6 / 10, mid, bot);
+        if (d < 0.6) {
+            KRng sr = new KRng(77);
+            int sa = (int)((0.6 - d) / 0.6 * 220);
+            for (int i = 0; i < 160; i = i + 1) {
+                int sx = sr.Range(W); int sy = sr.Range(H * 6 / 10);
+                double tw = 0.6 + 0.4 * Math.Sin(this.time * 2 + i);
+                c.FillRect(sx, sy, 2, 2, ((int)(sa * tw) << 24) | 0xFFFFFF);
+            }
+        }
+        // 太阳 / 月亮：跟随 dayT 在天上划过
+        double ang = this.meta.dayT * Math.PI * 2;
+        if (this.screen == STitle || !this.meta.dayCycle) { ang = 0.3 * Math.PI * 2; }
+        double sxw = 28 + Math.Cos(ang) * 320; double syw = 16 + Math.Sin(ang) * 260; double szw = 29 + 200;
+        if (Math.Sin(ang) > -0.1 && Cam.Project(sxw, syw, szw)) {
+            int sx = (int)(Cam.sx * G.k + G.tx); int sy = (int)(Cam.sy * G.k + G.ty);
+            c.FillRadial(sx, sy, (int)(160 * G.k), dusk > 0.3 ? 0x00FFB070 : 0x00FFF4D0, 130);
+            c.FillCircle(sx, sy, (int)(26 * G.k), 0xFFFFFBEA);
+        }
+        if (Math.Sin(ang) < 0.1 && Cam.Project(28 - Math.Cos(ang) * 320, 16 - Math.Sin(ang) * 260, 29 + 200)) {
+            int sx = (int)(Cam.sx * G.k + G.tx); int sy = (int)(Cam.sy * G.k + G.ty);
+            c.FillRadial(sx, sy, (int)(90 * G.k), 0x00C8D8FF, 70);
+            c.FillCircle(sx, sy, (int)(20 * G.k), 0xFFEEF2FF);
+        }
+        // 远处小浮岛（每座岛看到的另外几座）
+        double[] isl = new double[] { -70, 8, -40, 120, -2, 10, 95, 14, 110, -30, 4, 105, 60, 20, -75 };
+        int[] topB = new int[] { Blk.Grass, Blk.Sand, Blk.Snow, Blk.Grass, Blk.Grass };
+        int[] leafB = new int[] { Blk.Leaves, Blk.Leaves, Blk.Leaves, Blk.Blossom, Blk.Leaves };
+        for (int i = 0; i < 5; i = i + 1) {
+            double ix = isl[i * 3]; double iy = isl[i * 3 + 1]; double iz = isl[i * 3 + 2];
+            if (!Cam.Visible(ix, iy, iz, 20, 400)) { continue; }
+            int bi = (i + 1 + this.meta.island) % 4;
+            Cam.Box(VxTex.cube, Blk.Key(topB[bi]), ix - 6, iy, iz - 5, 12, 2, 10, -1);
+            Cam.Box(VxTex.cube, Blk.Key(Blk.Stone), ix - 4, iy - 4, iz - 3, 8, 4, 6, -1);
+            Cam.Box(VxTex.cube, Blk.Key(Blk.Stone), ix - 2, iy - 7, iz - 1.5, 4, 3, 3, -1);
+            Cam.Box(VxTex.cube, Blk.Key(Blk.Log), ix + 1, iy + 2, iz, 1, 3, 1, -1);
+            Cam.Box(VxTex.cube, Blk.Key(leafB[bi]), ix - 0.5, iy + 4, iz - 1.5, 4, 2, 4, -1);
+        }
+        List<int> vis = this.world.visible;
+        int opaqueEnd = this.world.glassFrom;
+        int lastT = -1; string key = "";
+        for (int k = 0; k < opaqueEnd; k = k + 1) {
+            int i = vis[k];
+            int x = i % VxWorld.W; int z = (i / VxWorld.W) % VxWorld.D; int y = i / (VxWorld.W * VxWorld.D);
+            if (!Cam.Visible(x + 0.5, y + 0.5, z + 0.5, 1.0, 160)) { continue; }
+            int t = (int)this.world.b[i];
+            if (t != lastT) { lastT = t; key = Blk.Key(t); }
+            double l = Blk.Glow(t) ? Math.Max(0.95, this.world.Light(x, y, z)) : this.world.Light(x, y, z);
+            int lv = (int)(l * 255);
+            int tint = l >= 0.999 ? -1 : (0xFF000000 | (lv << 16) | (lv << 8) | lv);
+            Cam.Block(VxTex.cube, key, x, y, z, tint);
+        }
+        if (this.screen != STitle && !this.hidePlayer) { this.DrawPlayer(); }
+        for (int i = 0; i < this.npcs.Count; i = i + 1) {
+            VxNpc n = this.npcs[i];
+            if (!Cam.Visible(n.x, n.y + 1, n.z, 2, 80)) { continue; }
+            this.DrawNpc(n);
+        }
+        for (int i = 0; i < 40; i = i + 1) {
+            double s = this.cloudS[i];
+            if (!Cam.Visible(this.cloudX[i], this.cloudY[i], this.cloudZ[i], s * 1.5, 380)) { continue; }
+            int cc = G.Lerp(0xFF8090B0, 0xFFF7FBFF, d);
+            Cam.Box(VxTex.cubeFlat, "", this.cloudX[i] - s, this.cloudY[i], this.cloudZ[i] - s * 0.6, s * 2, 1.2, s * 1.2, cc);
+            Cam.Box(VxTex.cubeFlat, "", this.cloudX[i] - s * 0.5, this.cloudY[i] + 1.0, this.cloudZ[i] - s * 0.4, s, 1.0, s * 0.8, G.Lerp(0xFF90A0C0, 0xFFFFFFFF, d));
+        }
+        for (int i = 0; i < 300; i = i + 1) {
+            if (this.ql[i] <= 0) { continue; }
+            double sz = 0.14 * Math.Min(1.0, this.ql[i] * 2);
+            Cam.Box(VxTex.cubeFlat, "", this.qx[i] - sz / 2, this.qy[i] - sz / 2, this.qz[i] - sz / 2, sz, sz, sz, this.qc[i]);
+        }
+        Cam.vb.MarkTranslucent();
+        for (int k = opaqueEnd; k < vis.Count; k = k + 1) {
+            int i = vis[k];
+            int x = i % VxWorld.W; int z = (i / VxWorld.W) % VxWorld.D; int y = i / (VxWorld.W * VxWorld.D);
+            if (!Cam.Visible(x + 0.5, y + 0.5, z + 0.5, 1.0, 160)) { continue; }
+            Cam.Block(VxTex.cube, Blk.Key((int)this.world.b[i]), x, y, z, -1);
+        }
+        if (this.screen != STitle) { this.DrawHologram(); this.DrawCursor(); }
+        int drew = Cam.End(c, this.sunDir, this.sunCol, this.amb);
+        if (drew == 0) { c.Clear(0xFF203040); }
+        // 夜里灯光的光晕（2D 叠在 3D 之上，射线检测遮挡）
+        if (d < 0.75) { this.LampGlow(c, 1.0 - d); }
+    }
+
+    void LampGlow(Canvas c, double night) {
+        List<int> vis = this.world.visible;
+        int drawn = 0;
+        for (int k = 0; k < vis.Count && drawn < 40; k = k + 1) {
+            int i = vis[k];
+            int t = (int)this.world.b[i];
+            if (t != Blk.Lamp && t != Blk.Lantern) { continue; }
+            int x = i % VxWorld.W; int z = (i / VxWorld.W) % VxWorld.D; int y = i / (VxWorld.W * VxWorld.D);
+            double cx = x + 0.5; double cy = y + 0.5; double cz = z + 0.5;
+            double dx = cx - this.camEX; double dy = cy - this.camEY; double dz = cz - this.camEZ;
+            double dl = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (dl > 60 || !Cam.Visible(cx, cy, cz, 1, 60)) { continue; }
+            if (this.world.Raycast(this.camEX, this.camEY, this.camEZ, dx / dl, dy / dl, dz / dl, dl - 0.9)) { continue; }
+            if (!Cam.Project(cx, cy, cz)) { continue; }
+            int sx = (int)(Cam.sx * G.k + G.tx); int sy = (int)(Cam.sy * G.k + G.ty);
+            int r = (int)(Math.Max(18.0, 900.0 / dl) * G.k);
+            int a = (int)(Math.Min(1.0, night * 1.3) * 150);
+            c.FillRadial(sx, sy, r, (t == Blk.Lantern ? 0x00FF7A40 : 0x00FFD36E), a);
+            drawn = drawn + 1;
+        }
+    }
+
+    void DrawPlayer() {
+        double sw = Math.Sin(this.walkPh) * 0.6;
+        int skin = 0xFFF1C27D; int shirt = 0xFF2E86C1; int pants = 0xFF34495E; int hat = 0xFFF39C12; int pack = 0xFF8E5B34;
+        double x = this.px; double y = this.py; double z = this.pz; double yw = this.yaw;
+        this.Part(x, y, z, yw, 0, 0.75, 0, 0.5, 0.65, 0.3, 0, 0, shirt);
+        this.Part(x, y, z, yw, 0, 1.4, 0, 0.44, 0.42, 0.42, 0, 0, skin);
+        this.Part(x, y, z, yw, 0, 1.66, 0, 0.5, 0.12, 0.5, 0, 0, hat);
+        this.Part(x, y, z, yw, 0, 1.6, 0.18, 0.5, 0.06, 0.22, 0, 0, hat);
+        this.Part(x, y, z, yw, 0.11, 1.42, 0.215, 0.08, 0.08, 0.02, 0, 0, 0xFF222222);
+        this.Part(x, y, z, yw, -0.11, 1.42, 0.215, 0.08, 0.08, 0.02, 0, 0, 0xFF222222);
+        this.Part(x, y, z, yw, 0, 0.85, -0.24, 0.4, 0.45, 0.18, 0, 0, pack);
+        this.Part(x, y, z, yw, 0.33, 0.8, 0, 0.16, 0.6, 0.18, sw, 1.08, shirt);
+        this.Part(x, y, z, yw, -0.33, 0.8, 0, 0.16, 0.6, 0.18, -sw, 1.08, shirt);
+        this.Part(x, y, z, yw, 0.12, 0.22, 0, 0.2, 0.44, 0.22, -sw, 0.44, pants);
+        this.Part(x, y, z, yw, -0.12, 0.22, 0, 0.2, 0.44, 0.22, sw, 0.44, pants);
+        Cam.Box(VxTex.cubeFlat, "", x - 0.35, Math.Floor(y + 0.01) + 0.005, z - 0.35, 0.7, 0.01, 0.7, 0x60000000);
+    }
+    void DrawNpc(VxNpc n) {
+        double sw = Math.Sin(n.walk) * 0.5;
+        double x = n.x; double y = n.y; double z = n.z; double yw = n.yaw;
+        this.Part(x, y, z, yw, 0, 0.75, 0, 0.5, 0.65, 0.3, 0, 0, n.shirt);
+        this.Part(x, y, z, yw, 0, 1.4, 0, 0.44, 0.42, 0.42, 0, 0, 0xFFF1C27D);
+        if (n.hasHat) { this.Part(x, y, z, yw, 0, 1.66, 0, 0.56, 0.1, 0.56, 0, 0, n.hat); this.Part(x, y, z, yw, 0, 1.78, 0, 0.32, 0.16, 0.32, 0, 0, n.hat); }
+        else { this.Part(x, y, z, yw, 0, 1.63, -0.03, 0.46, 0.12, 0.46, 0, 0, n.hair); }
+        this.Part(x, y, z, yw, 0.11, 1.42, 0.215, 0.08, 0.08, 0.02, 0, 0, 0xFF222222);
+        this.Part(x, y, z, yw, -0.11, 1.42, 0.215, 0.08, 0.08, 0.02, 0, 0, 0xFF222222);
+        this.Part(x, y, z, yw, 0.33, 0.8, 0, 0.16, 0.6, 0.18, sw, 1.08, n.shirt);
+        this.Part(x, y, z, yw, -0.33, 0.8, 0, 0.16, 0.6, 0.18, -sw, 1.08, n.shirt);
+        this.Part(x, y, z, yw, 0.12, 0.22, 0, 0.2, 0.44, 0.22, -sw, 0.44, 0xFF5D4037);
+        this.Part(x, y, z, yw, -0.12, 0.22, 0, 0.2, 0.44, 0.22, sw, 0.44, 0xFF5D4037);
+    }
+    void Part(double ox, double oy, double oz, double yw, double cx, double cy, double cz, double sx, double sy, double sz, double swing, double pivotY, int col) {
+        Mat4 m = Mat4.Translate((float)ox, (float)oy, (float)oz);
+        m = Mat4.Mul(m, Mat4.RotateAxis(0.0f, 1.0f, 0.0f, (float)yw));
+        if (swing != 0) {
+            m = Mat4.Mul(m, Mat4.Translate(0.0f, (float)pivotY, 0.0f));
+            m = Mat4.Mul(m, Mat4.RotateAxis(1.0f, 0.0f, 0.0f, (float)swing));
+            m = Mat4.Mul(m, Mat4.Translate(0.0f, (float)(-pivotY), 0.0f));
+        }
+        m = Mat4.Mul(m, Mat4.Translate((float)(cx - sx / 2), (float)(cy - sy / 2), (float)(cz - sz / 2)));
+        m = Mat4.Mul(m, Mat4.Scale((float)sx, (float)sy, (float)sz));
+        Cam.Model(VxTex.cubeFlat, m, col);
+    }
+
+    void DrawHologram() {
+        int ap = this.ActivePlan();
+        if (ap < 0) { return; }
+        VxPlan p = this.plans[ap];
+        double pulse = 0.5 + 0.5 * Math.Sin(this.time * 3);
+        double bx = VxWorld.PlotX[p.plot] + 0.5; double bz = VxWorld.PlotZ[p.plot] + 0.5;
+        Cam.Box(VxTex.cubeFlat, "", bx - 0.25, VxWorld.Top + 1, bz - 0.25, 0.5, 26, 0.5, G.A(0xFF7FEFFF, 0.18 + 0.1 * pulse));
+        for (int i = 0; i < p.Count(); i = i + 1) {
+            int x = p.cx[i]; int y = p.cy[i]; int z = p.cz[i];
+            int got = this.world.Get(x, y, z);
+            if (got == p.ct[i]) { continue; }
+            int col = Blk.Colors[p.ct[i]];
+            if (got != 0) {
+                Cam.Box(VxTex.cubeFlat, "", x - 0.04, y - 0.04, z - 0.04, 1.08, 1.08, 1.08, G.A(0xFFFF3B3B, 0.35 + 0.2 * pulse));
+            } else {
+                int hc = G.Lerp(col, 0xFF7FEFFF, 0.45);
+                Cam.Box(VxTex.cubeFlat, "", x + 0.08, y + 0.08, z + 0.08, 0.84, 0.84, 0.84, G.A(hc, 0.38 + 0.18 * pulse));
+                Cam.Box(VxTex.cubeFlat, "", x + 0.02, y + 0.005, z + 0.02, 0.96, 0.03, 0.96, G.A(0xFF7FEFFF, 0.55));
+            }
+        }
+    }
+
+    void DrawCursor() {
+        if (!this.hasTarget) { return; }
+        int x = this.tx; int y = this.ty; int z = this.tz;
+        double e = 0.025;
+        int lc = this.daylight < 0.4 ? 0xC0FFFFFF : 0xC0101010;
+        for (int k = 0; k < 4; k = k + 1) {
+            double ax = (k & 1) == 0 ? x - e : x + 1 - e; double az = (k & 2) == 0 ? z - e : z + 1 - e;
+            Cam.Box(VxTex.cubeFlat, "", ax, y - e, az, e * 2, 1 + e * 2, e * 2, lc);
+            double ay = (k & 1) == 0 ? y - e : y + 1 - e; double bz = (k & 2) == 0 ? z - e : z + 1 - e;
+            Cam.Box(VxTex.cubeFlat, "", x - e, ay, bz, 1 + e * 2, e * 2, e * 2, lc);
+            double cx2 = (k & 1) == 0 ? x - e : x + 1 - e; double cy2 = (k & 2) == 0 ? y - e : y + 1 - e;
+            Cam.Box(VxTex.cubeFlat, "", cx2, cy2, z - e, e * 2, e * 2, 1 + e * 2, lc);
+        }
+        if (this.rDown && this.mineT > 0) {
+            double f = Math.Min(1.0, this.mineT / Math.Max(0.05, this.creative ? 0.08 : Blk.Hard[this.world.Get(x, y, z)]));
+            Cam.Box(VxTex.cubeFlat, "", x - 0.01, y - 0.01, z - 0.01, 1.02, 1.02, 1.02, G.A(0xFF000000, 0.15 + 0.45 * f));
+        } else {
+            int px2 = x + this.tnx; int py2 = y + this.tny; int pz2 = z + this.tnz;
+            if (this.Inv(this.sel) > 0 && this.world.Get(px2, py2, pz2) == 0) {
+                Cam.Box(VxTex.cube, Blk.Key(this.sel), px2 + 0.02, py2 + 0.02, pz2 + 0.02, 0.96, 0.96, 0.96, 0x70FFFFFF);
+            }
+        }
+    }
+
+    public void Stop(GuiHost h) { if (this.hasSave && !this.smoke && (this.tour == null || this.tour == "")) { this.SaveGame(); } }
+}
+
+public class VxMain {
+    static void Main() {
+        Canvas.SetBackend(1);
+        GuiHost host = new GuiHost("立方世界", 1280, 720, 16);
+        host.Run(new VxApp());
+    }
+}

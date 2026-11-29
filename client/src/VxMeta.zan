@@ -1,0 +1,179 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using Kit;
+
+// 局外数据：背包、委托星级、统计、成就、每日委托、设置、教学进度、岛屿存档路径。
+public class VxMeta {
+    public Store st;
+    public string dir;
+    public int[] inv;
+    public int[] stars;
+    public int island;           // 当前所在岛 0..3，4 = 创造平台
+    public double planTime;
+    public double dayT = 0.3;
+    public bool tutorialDone;
+    public int tutStep;
+    public int musicVol = 6; public int sfxVol = 8; public bool dayCycle = true; public bool hints = true;
+    public int npcMet;           // 位掩码
+    public List<string> statKeys; public List<int> statVals;
+    public List<int> newlyUnlocked;
+
+    public VxMeta(int planCount) {
+        this.st = new Store("zan-voxel", "profile");
+        string home = Environment.GetEnvironmentVariable("HOME");
+        if (home == null || home == "") { home = Path.GetTempPath(); }
+        this.dir = Path.Combine(home, ".zan-voxel");
+        if (!Directory.Exists(this.dir)) { Directory.CreateDirectory(this.dir); }
+        this.inv = new int[Blk.Count];
+        this.stars = new int[planCount];
+        this.statKeys = new List<string>(); this.statVals = new List<int>();
+        this.newlyUnlocked = new List<int>();
+        this.Load();
+    }
+    public bool Started() { return this.st.GetInt("started", 0) == 1; }
+    public string WorldPath(int isl) { return Path.Combine(this.dir, isl == 0 ? "world.dat" : (isl == 4 ? "creative.dat" : "world" + Convert.ToString(isl) + ".dat")); }
+
+    public void Load() {
+        for (int i = 0; i < Blk.Count; i = i + 1) { this.inv[i] = this.st.GetInt("inv" + Convert.ToString(i), 0); }
+        for (int i = 0; i < this.stars.Length; i = i + 1) { this.stars[i] = this.st.GetInt("star" + Convert.ToString(i), 0); }
+        this.island = this.st.GetInt("island", 0);
+        this.planTime = this.st.GetInt("ptime", 0);
+        this.dayT = this.st.GetInt("dayT", 300) / 1000.0;
+        this.tutorialDone = this.st.GetInt("tutorial", 0) == 1;
+        this.tutStep = this.st.GetInt("tutStep", 0);
+        this.musicVol = this.st.GetInt("musicVol", 6); this.sfxVol = this.st.GetInt("sfxVol", 8);
+        this.dayCycle = this.st.GetInt("dayCycle", 1) == 1; this.hints = this.st.GetInt("hints", 1) == 1;
+        this.npcMet = this.st.GetInt("npcMet", 0);
+    }
+    public void Save() {
+        this.st.SetInt("started", 1);
+        for (int i = 0; i < Blk.Count; i = i + 1) { this.st.SetInt("inv" + Convert.ToString(i), this.inv[i]); }
+        for (int i = 0; i < this.stars.Length; i = i + 1) { this.st.SetInt("star" + Convert.ToString(i), this.stars[i]); }
+        this.st.SetInt("island", this.island);
+        this.st.SetInt("ptime", (int)this.planTime);
+        this.st.SetInt("dayT", (int)(this.dayT * 1000));
+        this.st.SetInt("tutorial", this.tutorialDone ? 1 : 0);
+        this.st.SetInt("tutStep", this.tutStep);
+        this.st.SetInt("musicVol", this.musicVol); this.st.SetInt("sfxVol", this.sfxVol);
+        this.st.SetInt("dayCycle", this.dayCycle ? 1 : 0); this.st.SetInt("hints", this.hints ? 1 : 0);
+        this.st.SetInt("npcMet", this.npcMet);
+        this.st.Save();
+    }
+    public void ResetAll() {
+        for (int i = 0; i < Blk.Count; i = i + 1) { this.inv[i] = 0; }
+        for (int i = 0; i < this.stars.Length; i = i + 1) { this.stars[i] = 0; }
+        this.island = 0; this.planTime = 0; this.dayT = 0.3; this.tutorialDone = false; this.tutStep = 0; this.npcMet = 0;
+        for (int i = 0; i < VxAch.Count; i = i + 1) { this.st.SetInt("ach" + Convert.ToString(i), 0); }
+        for (int i = 0; i < this.statKeys.Count; i = i + 1) { this.st.SetInt("stat_" + this.statKeys[i], 0); }
+        this.statKeys.Clear(); this.statVals.Clear();
+        for (int i = 0; i < 5; i = i + 1) { try { string p = this.WorldPath(i); if (File.Exists(p)) { File.Delete(p); } } catch (Exception e) { } }
+        this.st.SetInt("started", 0);
+        this.Save();
+        this.st.SetInt("started", 0);
+        this.st.Save();
+    }
+
+    // ---------- 委托 ----------
+    public int DoneCount() { int n = 0; for (int i = 0; i < this.stars.Length; i = i + 1) { if (this.stars[i] > 0) { n = n + 1; } } return n; }
+    public int StarSum() { int n = 0; for (int i = 0; i < this.stars.Length; i = i + 1) { n = n + this.stars[i]; } return n; }
+    public int DoneOn(int isl) { int n = 0; for (int i = isl * 6; i < isl * 6 + 6 && i < this.stars.Length; i = i + 1) { if (this.stars[i] > 0) { n = n + 1; } } return n; }
+    public bool IslandUnlocked(int isl) {
+        if (isl == 0) { return true; }
+        if (isl == 4) { return this.DoneOn(0) >= 3; }
+        return this.DoneOn(isl - 1) >= 6;
+    }
+    public int ActivePlan(int isl) {
+        if (isl < 0 || isl > 3) { return -1; }
+        for (int i = isl * 6; i < isl * 6 + 6; i = i + 1) { if (this.stars[i] == 0) { return i; } }
+        return -1;
+    }
+
+    // ---------- 统计 / 成就 ----------
+    public int Stat(string k) {
+        for (int i = 0; i < this.statKeys.Count; i = i + 1) { if (this.statKeys[i] == k) { return this.statVals[i]; } }
+        int v = this.st.GetInt("stat_" + k, 0);
+        this.statKeys.Add(k); this.statVals.Add(v);
+        return v;
+    }
+    public void Add(string k, int d) {
+        int v = this.Stat(k) + d;
+        for (int i = 0; i < this.statKeys.Count; i = i + 1) { if (this.statKeys[i] == k) { this.statVals[i] = v; } }
+        this.st.SetInt("stat_" + k, v);
+        this.CheckAch();
+    }
+    public void Max(string k, int v) { if (v > this.Stat(k)) { this.Add(k, v - this.Stat(k)); } }
+    public bool AchDone(int i) { return this.st.GetInt("ach" + Convert.ToString(i), 0) == 1; }
+    public int Bits(int v) { int n = 0; while (v != 0) { n = n + (v & 1); v = v >> 1; } return n; }
+    public int AchProgress(int i) {
+        string k = VxAch.Keys[i];
+        if (k == "plans") { return this.DoneCount(); }
+        if (k == "isl0") { return this.DoneOn(0); }
+        if (k == "isl1") { return this.DoneOn(1); }
+        if (k == "isl2") { return this.DoneOn(2); }
+        if (k == "isl3") { return this.DoneOn(3); }
+        if (k == "stars") { return this.StarSum(); }
+        if (k == "three") { int n = 0; for (int q = 0; q < this.stars.Length; q = q + 1) { if (this.stars[q] == 3) { n = n + 1; } } return n; }
+        if (k == "npc") { return this.Bits(this.npcMet); }
+        return this.Stat(k);
+    }
+    public void CheckAch() {
+        for (int i = 0; i < VxAch.Count; i = i + 1) {
+            if (this.AchDone(i)) { continue; }
+            if (this.AchProgress(i) >= VxAch.Targets[i]) {
+                this.st.SetInt("ach" + Convert.ToString(i), 1);
+                this.newlyUnlocked.Add(i);
+            }
+        }
+    }
+    public int AchCount() { int n = 0; for (int i = 0; i < VxAch.Count; i = i + 1) { if (this.AchDone(i)) { n = n + 1; } } return n; }
+
+    // ---------- 每日委托（日期做种子） ----------
+    public static int Today() { return (int)(DateTime.GetCurrentUnixMilliseconds() / 86400000L); }
+    public int DailyKind() { return VxMeta.Today() % 4; }        // 0 放置某材料 1 挖掘 2 合成 3 夜间建造
+    public int DailyBlock() { int[] b = new int[] { Blk.Planks, Blk.Brick, Blk.Glass, Blk.Flower, Blk.Stone, Blk.Lamp }; return b[(VxMeta.Today() / 4) % b.Length]; }
+    public int DailyTarget() { int k = this.DailyKind(); return k == 0 ? (this.DailyBlock() == Blk.Lamp ? 4 : 20) : (k == 1 ? 40 : (k == 2 ? 6 : 25)); }
+    public string DailyText() {
+        int k = this.DailyKind();
+        if (k == 0) { return "放置 " + Convert.ToString(this.DailyTarget()) + " 块" + Blk.Names[this.DailyBlock()]; }
+        if (k == 1) { return "挖掘 " + Convert.ToString(this.DailyTarget()) + " 块方块"; }
+        if (k == 2) { return "在工作台合成 " + Convert.ToString(this.DailyTarget()) + " 次"; }
+        return "在夜里放置 " + Convert.ToString(this.DailyTarget()) + " 块方块";
+    }
+    public int DailyProgress() { return this.st.GetInt("daily" + Convert.ToString(VxMeta.Today()), 0); }
+    public bool DailyClaimed() { return this.st.GetInt("dailyok" + Convert.ToString(VxMeta.Today()), 0) == 1; }
+    // 返回 true = 刚刚完成
+    public bool DailyAdd(int kind, int block, int n) {
+        if (this.DailyClaimed() || kind != this.DailyKind()) { return false; }
+        if (kind == 0 && block != this.DailyBlock()) { return false; }
+        int p = this.DailyProgress() + n;
+        this.st.SetInt("daily" + Convert.ToString(VxMeta.Today()), p);
+        if (p >= this.DailyTarget()) {
+            this.st.SetInt("dailyok" + Convert.ToString(VxMeta.Today()), 1);
+            this.inv[Blk.Ore] = this.inv[Blk.Ore] + 3; this.inv[Blk.Lamp] = this.inv[Blk.Lamp] + 2; this.inv[Blk.Log] = this.inv[Blk.Log] + 4;
+            this.Add("dailies", 1);
+            return true;
+        }
+        return false;
+    }
+}
+
+public class VxAch {
+    public const int Count = 24;
+    public static string[] Names = new string[] {
+        "第一块砖", "建筑工", "大工匠", "小矿工", "掘地三尺", "第一份委托", "草岛完工", "沙洲完工",
+        "雪顶完工", "樱花完工", "满天星", "三星工匠", "工作台常客", "灯火通明", "夜猫子", "交个朋友",
+        "魅力小岛", "梦幻浮岛", "云海潜水员", "每日勤快", "创造者", "飞艇常客", "花匠", "玻璃艺术家" };
+    public static string[] Descs = new string[] {
+        "放置 1 块方块", "放置 500 块方块", "放置 3000 块方块", "挖掘 100 块方块", "挖掘 1000 块方块", "完成 1 份委托", "完成草岛全部 6 份委托", "完成沙洲岛全部委托",
+        "完成雪顶岛全部委托", "完成樱花岛全部委托", "收集全部 72 颗星", "10 份委托拿到三星", "合成 100 次", "放置 30 盏晶灯或灯笼", "在夜里放置 100 块方块", "认识 12 位岛民",
+        "任一岛屿魅力达到 3 星", "任一岛屿魅力达到 5 星", "从浮岛边上掉下去一次", "完成 5 次每日委托", "在创造平台放置 200 块", "乘飞艇旅行 10 次", "种下 50 丛花", "放置 100 块玻璃或冰" };
+    public static string[] Keys = new string[] {
+        "placed", "placed", "placed", "mined", "mined", "plans", "isl0", "isl1",
+        "isl2", "isl3", "stars", "three", "crafts", "lights", "night", "npc",
+        "charm", "charm", "falls", "dailies", "creative", "travels", "flowers", "glass" };
+    public static int[] Targets = new int[] {
+        1, 500, 3000, 100, 1000, 1, 6, 6,
+        6, 6, 72, 10, 100, 30, 100, 12,
+        3, 5, 1, 5, 200, 10, 50, 100 };
+}

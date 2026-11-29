@@ -2,3 +2,7 @@ build/
 _scratch/
 *.zpx
 __pycache__/
+legacy/
+shots/i18n/
+logs/
+.DS_Store
