@@ -65,7 +65,6 @@ public class VxWorld {
     }
 
     public int biome;           // 0 草岛 1 沙洲 2 雪顶 3 樱花 4 创造平台
-    public static string[] BiomeNames = new string[] { "云端草岛", "沙洲岛", "雪顶岛", "樱花岛", "创造平台" };
     int TopBlock() { return this.biome == 1 ? Blk.Sand : (this.biome == 2 ? Blk.Snow : Blk.Grass); }
     int SubBlock() { return this.biome == 1 ? Blk.Sandstone : Blk.Dirt; }
 

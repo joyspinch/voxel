@@ -12,8 +12,9 @@ public class VxPlan {
     public List<int> cx; public List<int> cy; public List<int> cz; public List<int> ct;
     public int par;                                  // 三星用时（秒）
     public int[] reward;                             // 奖励材料：类型, 数量, 类型, 数量 ...
-    public string unlock;                            // 完成后解锁的配方说明
+    public string unlock;                            // 非空 = 完成后有解锁说明（文字见 VxText.PlanUnlock）
     public int island;
+    public int idx;
 
     public VxPlan(string name, string client, string brief, int plot, int w, int d, int par) {
         this.name = name; this.client = client; this.brief = brief; this.plot = plot; this.par = par;
@@ -79,30 +80,30 @@ public class VxPlans {
     public static List<VxPlan> Make() {
         List<VxPlan> L = new List<VxPlan>();
         // 1 石台
-        VxPlan p = new VxPlan("观景石台", "石匠 · 老周", "在北边工地铺一块 3×3 的石头平台，岛民想在这里看云海。", 0, 3, 3, 60);
+        VxPlan p = new VxPlan("", "", "", 0, 3, 3, 60);
         p.BoxFill(0, 0, 0, 2, 0, 2, Blk.Stone);
         p.reward = new int[] { Blk.Log, 3, Blk.Sand, 4 };
-        p.unlock = "配方解锁：原木 → 木板";
+        p.unlock = "y";
         L.Add(p);
         // 2 木栈台
-        p = new VxPlan("木栈台", "渔夫 · 阿海", "四根原木桩撑起木板平台，角上嵌一块会发光的晶矿当灯——晶矿藏在浮岛底部的石层里。", 1, 4, 4, 150);
+        p = new VxPlan("", "", "", 1, 4, 4, 150);
         p.Add(0, 0, 0, Blk.Log); p.Add(3, 0, 0, Blk.Log); p.Add(0, 0, 3, Blk.Log); p.Add(3, 0, 3, Blk.Log);
         p.BoxFill(0, 1, 0, 3, 1, 3, Blk.Planks);
         p.Add(0, 2, 0, Blk.Ore);
         p.reward = new int[] { Blk.Sand, 6, Blk.Stone, 6 };
-        p.unlock = "配方解锁：沙子 → 玻璃、石头 → 石砖";
+        p.unlock = "y";
         L.Add(p);
         // 3 瞭望塔
-        p = new VxPlan("瞭望塔", "守望 · 小芸", "四根石砖柱四层高，顶上铺木板，中间嵌一圈玻璃护栏。", 2, 3, 3, 240);
+        p = new VxPlan("", "", "", 2, 3, 3, 240);
         p.BoxFill(0, 0, 0, 0, 3, 0, Blk.Brick); p.BoxFill(2, 0, 0, 2, 3, 0, Blk.Brick);
         p.BoxFill(0, 0, 2, 0, 3, 2, Blk.Brick); p.BoxFill(2, 0, 2, 2, 3, 2, Blk.Brick);
         p.BoxFill(0, 4, 0, 2, 4, 2, Blk.Planks);
         p.Add(1, 5, 0, Blk.Glass); p.Add(1, 5, 2, Blk.Glass); p.Add(0, 5, 1, Blk.Glass); p.Add(2, 5, 1, Blk.Glass);
         p.reward = new int[] { Blk.Log, 4, Blk.Dirt, 6 };
-        p.unlock = "配方解锁：泥土 + 沙子 → 陶瓦、晶矿 + 玻璃 → 晶灯";
+        p.unlock = "y";
         L.Add(p);
         // 4 小木屋
-        p = new VxPlan("云边小木屋", "旅人 · 木木", "5×5 木板小屋，正面留门，两侧玻璃窗，陶瓦屋顶，屋里挂一盏晶灯。", 3, 5, 5, 420);
+        p = new VxPlan("", "", "", 3, 5, 5, 420);
         p.Walls(0, 0, 0, 4, 2, 4, Blk.Planks);
         p.Remove(2, 0, 0); p.Remove(2, 1, 0);
         p.Add(0, 1, 2, Blk.Glass); p.Add(4, 1, 2, Blk.Glass);
@@ -112,7 +113,7 @@ public class VxPlans {
         p.reward = new int[] { Blk.Ore, 2, Blk.Sand, 6 };
         L.Add(p);
         // 5 石砖拱门
-        p = new VxPlan("迎客拱门", "村长 · 周婆婆", "两根石砖柱托起一道拱梁，拱顶两盏晶灯，迎接新来的岛民。", 4, 5, 1, 300);
+        p = new VxPlan("", "", "", 4, 5, 1, 300);
         p.BoxFill(0, 0, 0, 0, 3, 0, Blk.Brick); p.BoxFill(4, 0, 0, 4, 3, 0, Blk.Brick);
         p.BoxFill(0, 4, 0, 4, 4, 0, Blk.Brick);
         p.Add(1, 3, 0, Blk.Brick); p.Add(3, 3, 0, Blk.Brick);
@@ -120,7 +121,7 @@ public class VxPlans {
         p.reward = new int[] { Blk.Ore, 3, Blk.Log, 4 };
         L.Add(p);
         // 6 晶灯塔
-        p = new VxPlan("云海灯塔", "灯塔守 · 阿光", "3×3 石砖空心塔七层高，顶层四面玻璃，正中一盏晶灯，给夜航的飞艇指路。", 5, 3, 3, 600);
+        p = new VxPlan("", "", "", 5, 3, 3, 600);
         p.Walls(0, 0, 0, 2, 5, 2, Blk.Brick);
         p.Remove(1, 0, 0); p.Remove(1, 1, 0);
         p.Walls(0, 6, 0, 2, 6, 2, Blk.Glass);
@@ -129,100 +130,101 @@ public class VxPlans {
         p.BoxFill(0, 7, 0, 2, 7, 2, Blk.Tile);
         p.reward = new int[] { Blk.Lamp, 4 };
         L.Add(p);
-        p.unlock = "沙洲岛开放（P 打开码头）· 新配方：砂岩、彩布";
+        p.unlock = "y";
         // ===== 沙洲岛 =====
-        p = new VxPlan("沙岩水井", "驼队 · 阿古", "一圈两层砂岩围成井口，中间一块玻璃当水面，四根原木撑起陶瓦井棚。", 0, 3, 3, 240); p.island = 1;
+        p = new VxPlan("", "", "", 0, 3, 3, 240); p.island = 1;
         p.Walls(0, 0, 0, 2, 1, 2, Blk.Sandstone); p.Add(1, 0, 1, Blk.Glass);
         p.Add(0, 2, 0, Blk.Log); p.Add(2, 2, 0, Blk.Log); p.Add(0, 2, 2, Blk.Log); p.Add(2, 2, 2, Blk.Log);
         p.BoxFill(0, 3, 0, 2, 3, 2, Blk.Tile);
         p.reward = new int[] { Blk.Flower, 6, Blk.Log, 4 };
         L.Add(p);
-        p = new VxPlan("集市摊位", "小贩 · 米朵", "木板铺台，四角原木桩，顶上一块彩布遮阳棚，挂一盏晶灯招揽客人。", 1, 4, 3, 240); p.island = 1;
+        p = new VxPlan("", "", "", 1, 4, 3, 240); p.island = 1;
         p.BoxFill(0, 0, 0, 3, 0, 2, Blk.Planks);
         p.BoxFill(0, 1, 0, 0, 2, 0, Blk.Log); p.BoxFill(3, 1, 0, 3, 2, 0, Blk.Log); p.BoxFill(0, 1, 2, 0, 2, 2, Blk.Log); p.BoxFill(3, 1, 2, 3, 2, 2, Blk.Log);
         p.BoxFill(0, 3, 0, 3, 3, 2, Blk.Cloth); p.Add(1, 2, 1, Blk.Lamp);
-        p.reward = new int[] { Blk.Ore, 3, Blk.Sand, 8 }; p.unlock = "配方解锁：晶矿 + 石砖 → 金砖、木板 + 晶灯 → 灯笼";
+        p.reward = new int[] { Blk.Ore, 3, Blk.Sand, 8 }; p.unlock = "y";
         L.Add(p);
-        p = new VxPlan("砂岩方尖碑", "学者 · 赛娜", "3×3 砂岩基座上立一根六层砂岩柱，塔尖镶一块金砖。", 2, 3, 3, 240); p.island = 1;
+        p = new VxPlan("", "", "", 2, 3, 3, 240); p.island = 1;
         p.BoxFill(0, 0, 0, 2, 0, 2, Blk.Sandstone); p.BoxFill(1, 1, 1, 1, 6, 1, Blk.Sandstone); p.Add(1, 7, 1, Blk.GoldBrick);
         p.reward = new int[] { Blk.Stone, 10, Blk.Log, 3 };
         L.Add(p);
-        p = new VxPlan("驼铃客栈", "掌柜 · 胡大娘", "5×5 砂岩客栈三层高，正门留空，两侧玻璃窗，木板平顶，门口挂灯笼。", 3, 5, 5, 600); p.island = 1;
+        p = new VxPlan("", "", "", 3, 5, 5, 600); p.island = 1;
         p.Walls(0, 0, 0, 4, 2, 4, Blk.Sandstone); p.Remove(2, 0, 0); p.Remove(2, 1, 0);
         p.Add(0, 1, 2, Blk.Glass); p.Add(4, 1, 2, Blk.Glass); p.Add(2, 1, 4, Blk.Glass);
         p.BoxFill(0, 3, 0, 4, 3, 4, Blk.Planks); p.Add(1, 2, 0, Blk.Lantern); p.Add(3, 2, 0, Blk.Lantern);
         p.reward = new int[] { Blk.Ore, 2, Blk.Flower, 6 };
         L.Add(p);
-        p = new VxPlan("绿洲花园", "花匠 · 绿萝", "5×5 花园：外圈花丛，四角树叶灌木，正中一盏晶灯。", 4, 5, 5, 300); p.island = 1;
+        p = new VxPlan("", "", "", 4, 5, 5, 300); p.island = 1;
         p.Walls(0, 0, 0, 4, 0, 4, Blk.Flower); p.Add(0, 0, 0, Blk.Leaves); p.Add(4, 0, 0, Blk.Leaves); p.Add(0, 0, 4, Blk.Leaves); p.Add(4, 0, 4, Blk.Leaves);
         p.Add(2, 0, 2, Blk.Lamp);
         p.reward = new int[] { Blk.Sand, 10, Blk.Ore, 2 };
         L.Add(p);
-        p = new VxPlan("日晷广场", "族长 · 巴图", "5×5 石砖广场，正中三层金砖晷针，四角灯笼。", 5, 5, 5, 600); p.island = 1;
+        p = new VxPlan("", "", "", 5, 5, 5, 600); p.island = 1;
         p.BoxFill(0, 0, 0, 4, 0, 4, Blk.Brick); p.BoxFill(2, 1, 2, 2, 3, 2, Blk.GoldBrick);
         p.Add(0, 1, 0, Blk.Lantern); p.Add(4, 1, 0, Blk.Lantern); p.Add(0, 1, 4, Blk.Lantern); p.Add(4, 1, 4, Blk.Lantern);
-        p.reward = new int[] { Blk.Lamp, 3, Blk.Log, 6 }; p.unlock = "雪顶岛开放（P 打开码头）· 新配方：雪块 → 冰";
+        p.reward = new int[] { Blk.Lamp, 3, Blk.Log, 6 }; p.unlock = "y";
         L.Add(p);
         // ===== 雪顶岛 =====
-        p = new VxPlan("雪人园", "孩子王 · 豆豆", "两个三层雪人，中间一片 3×3 冰面给它们溜冰。", 0, 7, 3, 240); p.island = 2;
+        p = new VxPlan("", "", "", 0, 7, 3, 240); p.island = 2;
         p.BoxFill(0, 0, 1, 0, 2, 1, Blk.Snow); p.BoxFill(6, 0, 1, 6, 2, 1, Blk.Snow);
         p.BoxFill(2, 0, 0, 4, 0, 2, Blk.Ice);
         p.reward = new int[] { Blk.Log, 6, Blk.Ore, 2 };
         L.Add(p);
-        p = new VxPlan("冰灯长廊", "灯匠 · 冬青", "两排冰柱各四根、两层高，每根柱顶一盏晶灯。", 1, 7, 3, 360); p.island = 2;
+        p = new VxPlan("", "", "", 1, 7, 3, 360); p.island = 2;
         for (int k = 0; k < 4; k = k + 1) { p.BoxFill(k * 2, 0, 0, k * 2, 1, 0, Blk.Ice); p.Add(k * 2, 2, 0, Blk.Lamp); p.BoxFill(k * 2, 0, 2, k * 2, 1, 2, Blk.Ice); p.Add(k * 2, 2, 2, Blk.Lamp); }
         p.reward = new int[] { Blk.Ore, 4, Blk.Sand, 8 };
         L.Add(p);
-        p = new VxPlan("雪屋", "猎人 · 老熊", "5×5 雪块围墙两层，3×3 雪顶，正门留空，屋里一盏灯笼。", 2, 5, 5, 420); p.island = 2;
+        p = new VxPlan("", "", "", 2, 5, 5, 420); p.island = 2;
         p.Walls(0, 0, 0, 4, 1, 4, Blk.Snow); p.Remove(2, 0, 0); p.Remove(2, 1, 0);
         p.BoxFill(0, 2, 0, 4, 2, 4, Blk.Snow); p.BoxFill(1, 3, 1, 3, 3, 3, Blk.Snow); p.Add(2, 1, 2, Blk.Lantern);
         p.reward = new int[] { Blk.Log, 6, Blk.Stone, 8 };
         L.Add(p);
-        p = new VxPlan("冰晶塔", "法师 · 星璃", "3×3 冰墙空心塔五层，塔顶一盏晶灯，晚上会透出光。", 3, 3, 3, 480); p.island = 2;
+        p = new VxPlan("", "", "", 3, 3, 3, 480); p.island = 2;
         p.Walls(0, 0, 0, 2, 4, 2, Blk.Ice); p.Add(1, 5, 1, Blk.Lamp);
         p.reward = new int[] { Blk.Ore, 3, Blk.Flower, 6 };
         L.Add(p);
-        p = new VxPlan("伐木小屋", "樵夫 · 大松", "4×4 原木墙两层，木板屋顶，陶瓦屋脊，侧面一扇玻璃窗。", 4, 4, 4, 420); p.island = 2;
+        p = new VxPlan("", "", "", 4, 4, 4, 420); p.island = 2;
         p.Walls(0, 0, 0, 3, 1, 3, Blk.Log); p.Remove(1, 0, 0); p.Remove(1, 1, 0); p.Add(3, 1, 2, Blk.Glass);
         p.BoxFill(0, 2, 0, 3, 2, 3, Blk.Planks); p.BoxFill(0, 3, 1, 3, 3, 2, Blk.Tile);
         p.reward = new int[] { Blk.Sand, 8, Blk.Ore, 2 };
         L.Add(p);
-        p = new VxPlan("极光观测台", "天文 · 北辰", "3×3 石砖两层台基，一圈玻璃护栏，金砖台面，正中一盏晶灯。", 5, 3, 3, 420); p.island = 2;
+        p = new VxPlan("", "", "", 5, 3, 3, 420); p.island = 2;
         p.BoxFill(0, 0, 0, 2, 1, 2, Blk.Brick); p.Walls(0, 2, 0, 2, 2, 2, Blk.Glass); p.Add(1, 2, 1, Blk.GoldBrick); p.Add(1, 3, 1, Blk.Lamp);
-        p.reward = new int[] { Blk.Lamp, 3, Blk.Flower, 8 }; p.unlock = "樱花岛开放（P 打开码头）";
+        p.reward = new int[] { Blk.Lamp, 3, Blk.Flower, 8 }; p.unlock = "y";
         L.Add(p);
         // ===== 樱花岛 =====
-        p = new VxPlan("樱花亭", "画师 · 小樱", "四根原木三层高，5×5 陶瓦亭顶，顶上再铺一层樱叶。", 0, 5, 5, 360); p.island = 3;
+        p = new VxPlan("", "", "", 0, 5, 5, 360); p.island = 3;
         p.BoxFill(0, 0, 0, 0, 2, 0, Blk.Log); p.BoxFill(4, 0, 0, 4, 2, 0, Blk.Log); p.BoxFill(0, 0, 4, 0, 2, 4, Blk.Log); p.BoxFill(4, 0, 4, 4, 2, 4, Blk.Log);
         p.BoxFill(0, 3, 0, 4, 3, 4, Blk.Tile); p.BoxFill(1, 4, 1, 3, 4, 3, Blk.Blossom);
         p.reward = new int[] { Blk.Ore, 3, Blk.Sand, 8 };
         L.Add(p);
-        p = new VxPlan("锦鲤池", "渔翁 · 鲤伯", "5×5 石砖池沿，中间 3×3 冰面当水，池边四朵花丛。", 1, 5, 5, 300); p.island = 3;
+        p = new VxPlan("", "", "", 1, 5, 5, 300); p.island = 3;
         p.Walls(0, 0, 0, 4, 0, 4, Blk.Brick); p.BoxFill(1, 0, 1, 3, 0, 3, Blk.Ice);
         p.Add(2, 1, 0, Blk.Flower); p.Add(2, 1, 4, Blk.Flower); p.Add(0, 1, 2, Blk.Flower); p.Add(4, 1, 2, Blk.Flower);
         p.reward = new int[] { Blk.Log, 6, Blk.Flower, 6 };
         L.Add(p);
-        p = new VxPlan("灯笼街", "掌灯 · 阿元", "一排五根原木灯杆，每根顶上挂灯笼，杆间拉一道彩布横幅。", 2, 9, 1, 420); p.island = 3;
+        p = new VxPlan("", "", "", 2, 9, 1, 420); p.island = 3;
         for (int k = 0; k < 5; k = k + 1) { p.BoxFill(k * 2, 0, 0, k * 2, 2, 0, Blk.Log); p.Add(k * 2, 3, 0, Blk.Lantern); }
         for (int k = 0; k < 4; k = k + 1) { p.Add(k * 2 + 1, 2, 0, Blk.Cloth); }
         p.reward = new int[] { Blk.Ore, 3, Blk.Stone, 10 };
         L.Add(p);
-        p = new VxPlan("茶屋", "茶娘 · 青禾", "5×4 木板茶屋，正门留空、两侧玻璃窗，两层陶瓦屋顶，屋檐下一盏灯笼。", 3, 5, 4, 600); p.island = 3;
+        p = new VxPlan("", "", "", 3, 5, 4, 600); p.island = 3;
         p.Walls(0, 0, 0, 4, 1, 3, Blk.Planks); p.Remove(2, 0, 0); p.Remove(2, 1, 0); p.Add(0, 1, 1, Blk.Glass); p.Add(4, 1, 1, Blk.Glass);
         p.BoxFill(0, 2, 0, 4, 2, 3, Blk.Tile); p.BoxFill(1, 3, 1, 3, 3, 2, Blk.Tile); p.Add(1, 1, 0, Blk.Lantern);
         p.reward = new int[] { Blk.Sand, 10, Blk.Ore, 3 };
         L.Add(p);
-        p = new VxPlan("樱花牌坊", "守门 · 红叶", "两根四层彩布柱，顶上横一道五格彩布梁，梁两端镶金砖。", 4, 5, 1, 360); p.island = 3;
+        p = new VxPlan("", "", "", 4, 5, 1, 360); p.island = 3;
         p.BoxFill(0, 0, 0, 0, 3, 0, Blk.Cloth); p.BoxFill(4, 0, 0, 4, 3, 0, Blk.Cloth); p.BoxFill(1, 4, 0, 3, 4, 0, Blk.Cloth);
         p.Add(0, 4, 0, Blk.GoldBrick); p.Add(4, 4, 0, Blk.GoldBrick);
         p.reward = new int[] { Blk.Lamp, 3, Blk.Log, 6 };
         L.Add(p);
-        p = new VxPlan("天空神社", "神官 · 云居", "5×5 石砖台基，3×3 金砖地面，四根彩布柱两层，两层陶瓦屋顶，正中一盏晶灯——浮岛群的最后一座建筑。", 5, 5, 5, 900); p.island = 3;
+        p = new VxPlan("", "", "", 5, 5, 5, 900); p.island = 3;
         p.BoxFill(0, 0, 0, 4, 0, 4, Blk.Brick); p.BoxFill(1, 0, 1, 3, 0, 3, Blk.GoldBrick);
         p.BoxFill(0, 1, 0, 0, 2, 0, Blk.Cloth); p.BoxFill(4, 1, 0, 4, 2, 0, Blk.Cloth); p.BoxFill(0, 1, 4, 0, 2, 4, Blk.Cloth); p.BoxFill(4, 1, 4, 4, 2, 4, Blk.Cloth);
         p.BoxFill(0, 3, 0, 4, 3, 4, Blk.Tile); p.BoxFill(1, 4, 1, 3, 4, 3, Blk.Tile); p.Add(2, 1, 2, Blk.Lamp);
         p.reward = new int[] { Blk.GoldBrick, 6, Blk.Lantern, 6 };
         L.Add(p);
+        for (int i = 0; i < L.Count; i = i + 1) { L[i].idx = i; }
         return L;
     }
 }

@@ -302,7 +302,7 @@ public class Cam {
         Cam.cw = c.Width(); Cam.ch = c.Height();
         Cam.aspect = (double)Cam.cw / (double)Cam.ch;
         Mat4 p = Mat4.Perspective((float)(fovDeg * Math.PI / 180.0), (float)Cam.aspect, 0.1f, (float)far);
-        p.m[5] = -p.m[5];
+        // 新 GPU 设备（2026-12）在顶点着色器里统一翻 NDC y，这里不再手动翻
         Mat4 v = Mat4.LookAt((float)eyeX, (float)eyeY, (float)eyeZ, (float)tx, (float)ty, (float)tz, 0.0f, 1.0f, 0.0f);
         Cam.vp = Mat4.Mul(p, v);
         Cam.ex = eyeX; Cam.ey = eyeY; Cam.ez = eyeZ;
@@ -401,10 +401,7 @@ public class Cam {
 // HUD 叠层：GL 后端下直接画字不显示（驱动的文字图集纹理加载失败），
 // 所以全部 2D 先画进同尺寸的 CPU 画布，再注册成 mem: 图贴到 GL 画布上。
 public class Overlay {
-    [DllImport("zan_gui")]
-    static extern nint zan_gui_get_pixels(int surfaceId);
-    [DllImport("zan_gui")]
-    static extern int zan_image_register_argb(string key, nint pixels, int width, int height, int stride);
+    // 走公开 API（游戏侧再声明 DllImport("zan_gui") 会被当成 -lzan_gui，静态链接找不到库）
 
     static Canvas cv;
     static int w;
@@ -425,9 +422,9 @@ public class Overlay {
     }
     public static void End(Canvas main) {
         if (Overlay.direct) { return; }
-        nint px = zan_gui_get_pixels(Overlay.cv.SurfaceId());
+        nint px = Gui.Graphics.GuiRuntime.GetPixels(Overlay.cv.SurfaceId());
         if (px == 0) { return; }
-        zan_image_register_argb("mem:vx_overlay", px, Overlay.w, Overlay.h, Overlay.w);
+        System.Drawing.Imaging.ImageCodec.RegisterArgb("mem:vx_overlay", px, Overlay.w, Overlay.h, Overlay.w);
         main.BlitImage("mem:vx_overlay", 0, 0, Overlay.w, Overlay.h, 0, 0, Overlay.w, Overlay.h);
     }
 }

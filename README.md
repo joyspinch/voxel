@@ -75,6 +75,30 @@
 
 **截图巡检**：20 张（标题、新手引导、全息蓝图、建造挖掘、委托完成、工作台、委托簿、岛民与木屋、黄昏村落、夜晚村落、码头、沙洲岛、雪顶岛、樱花岛、创造平台、成就、设置、暂停、说明、建成后的标题），逐张检查过。默认离屏回读（同 racekart），`SHOTS_WINDOW=1` 改截真实窗口。
 
+## 语言
+
+支持 16 种语言：简体中文（源语言）、繁體中文、English、日本語、한국어、Русский、Español、Português (BR)、Deutsch、Français、Italiano、Polski、Türkçe、Tiếng Việt、ไทย、Bahasa Indonesia。
+
+- **首次启动**：先显示语言选择页，预选系统语言（`Tr.SystemDefault()`）；截图巡演时跳过。
+- **切换语言**：设置页右侧的语言网格，点选立即生效；设置页同时有「全屏」开关，任何界面按 F11 也能切换全屏（GPU 后端下同样有效）。
+- **翻译范围**：全部 277 个界面文字，包括 20 种方块、5 座岛名与码头介绍、24 份委托的名称/委托人/简报/解锁说明、岛民台词、8 步新手引导、24 个成就、每日委托、HUD、提示、工作台、委托簿、设置与操作说明。
+- **术语**：各语言统一译名见 `lang/GLOSSARY.md`。岛民名字的职业意译、昵称按各语言习惯改写；有词形变化的语言把插入的建筑名放在引号或「标签: 名字」里，避免格与冠词不一致。
+- **排版**：按钮与单行文字用 `Tr.Fit` 按宽度缩字号；教学、简报、说明等段落用 `Tr.TextWrap` 按语言断行（拉丁/西里尔按词，中日韩泰按字），放不下再缩字号。3D 场景里的文字（名牌、飘字、HUD）都在 CPU 叠加层上排好再贴到 GL 画面，同样走 `Tr.Fit`。
+
+### 文件与检查
+
+```bash
+python3 ../tools/lang.py extract client/src        # 重新生成 lang/zh-Hans.json
+python3 ../tools/lang.py check client/src          # 15 种语言 277/277，0 缺失 0 多余 0 占位符错误
+python3 ../common/platform/tools/loc.py check lang --base zh-Hans --langs all   # 0 错误（只有译文偏长的提示）
+for L in en ja ru de th; do KIT_LANG=$L ./client/tools/shots.sh $PWD/shots/i18n/$L; done   # 多语言巡演
+```
+
+- `lang/<code>.json`：平铺的 `{"键": "译文"}`；`client/src/LangData.zan` 由 build.sh 在编译前用 `tools/lang.py gen` 生成（随仓库提交，build.sh 每次编译前重建）。
+- 数据表里的文字集中在 `client/src/VxText.zan`，用字面量键注册（`Tr.T("键", "中文")`），extract 能直接扫到；数据表本身只存 id。
+- `shots/i18n/` 不入库（.gitignore），需要时按上面的命令重跑。
+- v4 验收（2026-12-07）：`KIT_LANG=en/ja/ru/de/th` 各跑一遍完整巡演，每种 21 张（含 `vx-00-language` 首启语言页），逐张看过：无溢出/截断/重叠/残留中文，`[lang] missing` 输出 0 行。巡演为本地化修过的排版：按钮放不下自动折两行、泰文按词组断行（`Wr.zan`，不再把声调符号甩到行首）、名牌/气泡防重叠与贴边、成就提示条不盖面板标题。
+
 ## 授权现状
 
 - **代码**：全部原创，MIT（`LICENSE`）。没有使用 MineClone2 / VoxeLibre（CC BY-SA）的任何代码、贴图、音效或数据；`GAMES.md` 里的「参考」只是方块沙盒这个类型。核心玩法（岛民委托 + 全息蓝图 + 四座浮岛 + 魅力评分）与全部方块、配方、建筑、角色都是新设计。
@@ -88,6 +112,7 @@
 - GL 下**直接画字不显示**（`GLD_TEXTURE_INDEX_2D is unloadable`）。绕法：所有 2D/HUD 画到同尺寸 CPU 画布，注册成 `mem:` 图后贴到 GL 画布（`R3.zan` 的 `Overlay`）。
 - 公共 `MeshBatch` 整批只有一种混合状态，`R3.zan` 另写了 `VBatch`：同一次 Begin 里先提交不透明实例，再切 `SetBlend3D(true,false)` 提交玻璃、冰、全息与阴影。
 - 着色器没有自发光：夜里的灯光晕是 3D 画完后在 GL 画布上叠的径向渐变（射线判断遮挡）。
+- 2026-12 起新 GPU 设备在顶点着色器里统一翻 NDC 的 y，投影矩阵不再手动翻 `m[5]`（翻了会整幅 3D 上下颠倒，HUD 正常）。
 - 屏幕锁定或窗口被完全遮挡时宿主不出帧，截图巡检因此默认走离屏回读。
 
 ## 仍不足

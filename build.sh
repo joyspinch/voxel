@@ -7,6 +7,8 @@ ZAN_HOME="${ZAN_HOME:-$HOME/Desktop/zan-lang}"
 OUT="${OUT:-build/mac/voxel}"
 mkdir -p "$(dirname "$OUT")"
 # 注意：不要 --embed client/data（目录为空会报 "matched no readable file"，这就是之前 Mac 上那 1 个编译错误）
+# 多语言：把 lang/*.json 打包成 client/src/LangData.zan
+python3 ../tools/lang.py gen client/src
 LOG="$(mktemp)"
 set +e
 rm -f "$OUT"   # 先删旧产物：编译失败时 test -x 才能报错，不会误用旧二进制

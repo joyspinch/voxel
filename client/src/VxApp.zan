@@ -54,7 +54,7 @@ public partial class VxApp : IGuiHostLoop {
     double placeCool;
 
     // 庆祝 / 提示
-    double celebrateT; string celebrateName; int celebrateStars; string celebrateUnlock;
+    double celebrateT; int celebrateIdx; int celebrateStars;
     string toast; double toastT; int toastCol;
 
     // 教学
@@ -79,6 +79,10 @@ public partial class VxApp : IGuiHostLoop {
         this.rng = new KRng((int)(DateTime.GetCurrentUnixMilliseconds() % 100000L) + 11);
         this.plans = VxPlans.Make();
         this.recipes = VxRecipe.All();
+        LangData.Register();
+        Tr.Init("zan-voxel");
+        KitWin.Init(h, "zan-voxel");
+        this.langPick = Tr.NeedsPick() && (Environment.GetEnvironmentVariable("VX_TOUR") == null || Environment.GetEnvironmentVariable("VX_TOUR") == "");
         this.meta = new VxMeta(this.plans.Count);
         this.world = new VxWorld();
         this.npcs = new List<VxNpc>();
@@ -164,7 +168,7 @@ public partial class VxApp : IGuiHostLoop {
         }
         this.SpawnNpcs();
         this.charmT = 0;
-        if (fromTravel) { this.meta.Add("travels", 1); this.Toast("抵达 " + VxWorld.BiomeNames[isl], 0xFFFFE08A); this.fadeT = 0.6; }
+        if (fromTravel) { this.meta.Add("travels", 1); this.Toast(Tr.F("toast.arrive", "抵达 {0}", VxText.Biome(isl)), 0xFFFFE08A); this.fadeT = 0.6; }
     }
     void SpawnNpcs() {
         this.npcs.Clear();
@@ -180,6 +184,7 @@ public partial class VxApp : IGuiHostLoop {
 
     // ---------------- 输入 ----------------
     public void Event(GuiHost h, int kind, int code) {
+        if (KitWin.Key(kind, code)) { return; }
         if (kind == 9) { for (int i = 0; i < this.keys.Length; i = i + 1) { this.keys[i] = false; } this.lDown = false; this.rDown = false; }
         if (kind == 2) {
             if (code == 0) { this.clicked = true; this.lDown = true; this.placeCool = 0; }
@@ -197,6 +202,7 @@ public partial class VxApp : IGuiHostLoop {
     void OnKey(GuiHost h, int code) {
         if (code == 77) { Kit.Sfx.ToggleMute(); return; }
         if (this.screen == STitle) {
+            if (this.langPick || this.settingsOpenFromTitle || this.achOpenFromTitle) { return; }
             if (code == 13) { this.Play(); }
             if (code == 27) { h.RequestStop(); }
             return;
@@ -239,7 +245,7 @@ public partial class VxApp : IGuiHostLoop {
         VxPlan p = this.plans[ap];
         int want = p.Want(this.tx + this.tnx, this.ty + this.tny, this.tz + this.tnz);
         if (want < 0) { want = p.Want(this.tx, this.ty, this.tz); }
-        if (want > 0) { this.Select(want); this.Toast("已选择 " + Blk.Names[want] + (this.Inv(want) > 0 ? "" : "（背包里没有）"), 0xFFBFF5FF); }
+        if (want > 0) { this.Select(want); this.Toast(this.Inv(want) > 0 ? Tr.F("toast.picked", "已选择 {0}", VxText.Block(want)) : Tr.F("toast.pickednone", "已选择 {0}（背包里没有）", VxText.Block(want)), 0xFFBFF5FF); }
     }
 
     void Play() {
@@ -249,7 +255,7 @@ public partial class VxApp : IGuiHostLoop {
         Kit.Sfx.Button();
         this.tutYaw0 = this.camYaw;
         int ap = this.ActivePlan();
-        if (ap >= 0 && this.meta.tutorialDone) { this.Toast("当前委托：" + this.plans[ap].name, 0xFFFFE08A); }
+        if (ap >= 0 && this.meta.tutorialDone) { this.Toast(Tr.F("toast.current", "当前委托：{0}", VxText.PlanName(ap)), 0xFFFFE08A); }
     }
 
     // ---------------- 更新 ----------------
@@ -257,6 +263,7 @@ public partial class VxApp : IGuiHostLoop {
     public void Update(GuiHost h, int dms) {
         double dt = Math.Min(0.05, Math.Max(0.001, dms / 1000.0));
         this.mx = G.MouseX(h.MouseX()); this.my = G.MouseY(h.MouseY());
+        KitWin.Update();
         if (this.tour != null && this.tour != "") { return; }
         this.Advance(h, dt);
     }
@@ -359,7 +366,7 @@ public partial class VxApp : IGuiHostLoop {
         }
         if (this.py < -18) {
             this.ResetPlayer();
-            this.Toast("掉进云海了……已回到村口", 0xFFBFE8F2);
+            this.Toast(Tr.T("toast.fell", "掉进云海了……已回到村口"), 0xFFBFE8F2);
             this.meta.Add("falls", 1);
             Kit.Sfx.Lose();
         }
@@ -398,9 +405,9 @@ public partial class VxApp : IGuiHostLoop {
     }
 
     bool TryPlace(int x, int y, int z) {
-        if (!this.world.In(x, y, z) || y >= VxWorld.H - 1) { this.Deny("太高了"); return false; }
+        if (!this.world.In(x, y, z) || y >= VxWorld.H - 1) { this.Deny(Tr.T("toast.toohigh", "太高了")); return false; }
         if (this.world.Get(x, y, z) != 0) { return false; }
-        if (this.Inv(this.sel) <= 0) { this.Deny(Blk.Names[this.sel] + "不够了——挖一些或去工作台合成（C）"); return false; }
+        if (this.Inv(this.sel) <= 0) { this.Deny(Tr.F("toast.notenough", "{0}不够了——挖一些或去工作台合成（C）", VxText.Block(this.sel))); return false; }
         double hw = 0.3;
         if (x + 1 > this.px - hw && x < this.px + hw && z + 1 > this.pz - hw && z < this.pz + hw && y + 1 > this.py && y < this.py + 1.75) { return false; }
         this.world.Set(x, y, z, this.sel);
@@ -420,7 +427,7 @@ public partial class VxApp : IGuiHostLoop {
         this.charmT = Math.Min(this.charmT, 0.3);
         return true;
     }
-    void DailyDone() { Kit.Sfx.Win(); this.Toast("每日委托完成！获得 晶矿×3 晶灯×2 原木×4", 0xFFFFE08A); this.fx.Confetti(640, 720, 80, 900); }
+    void DailyDone() { Kit.Sfx.Win(); this.Toast(Tr.T("toast.dailydone", "每日委托完成！获得 晶矿×3 晶灯×2 原木×4"), 0xFFFFE08A); this.fx.Confetti(640, 720, 80, 900); }
     void Deny(string why) {
         if (this.toastT < 1.6 || this.toast != why) { this.Toast(why, 0xFFFF9A8A); }
         VxAudio.Deny();
@@ -433,7 +440,7 @@ public partial class VxApp : IGuiHostLoop {
         if (!this.creative) { this.meta.inv[b] = this.meta.inv[b] + 1; }
         VxAudio.Break();
         this.Burst(x + 0.5, y + 0.5, z + 0.5, 14, Blk.Colors[b], 4);
-        if (!this.creative && Cam.Project(x + 0.5, y + 1.0, z + 0.5)) { this.fx.Text(Cam.sx, Cam.sy, "+1 " + Blk.Names[b], 0xFFFFFFFF, 18); }
+        if (!this.creative && Cam.Project(x + 0.5, y + 1.0, z + 0.5)) { this.fx.Text(Cam.sx, Cam.sy, "+1 " + VxText.Block(b), 0xFFFFFFFF, 18); }
         if (!this.smoke) {
             this.meta.Add("mined", 1);
             if (b == Blk.Stone) { this.meta.Add("minedStone", 1); }
@@ -457,7 +464,7 @@ public partial class VxApp : IGuiHostLoop {
         int st = this.meta.planTime <= p.par ? 3 : (this.meta.planTime <= p.par * 2 ? 2 : 1);
         this.meta.stars[ap] = st;
         for (int i = 0; i + 1 < p.reward.Length; i = i + 2) { this.meta.inv[p.reward[i]] = this.meta.inv[p.reward[i]] + p.reward[i + 1]; }
-        this.celebrateT = 4.5; this.celebrateName = p.name; this.celebrateStars = st; this.celebrateUnlock = p.unlock;
+        this.celebrateT = 4.5; this.celebrateIdx = p.idx; this.celebrateStars = st;
         this.meta.planTime = 0;
         Kit.Sfx.Win(); Kit.Sfx.Stamp();
         this.fx.Confetti(640, 720, 160, 1100);
@@ -479,22 +486,14 @@ public partial class VxApp : IGuiHostLoop {
             made = made + 1;
         }
         if (made > 0) {
-            VxAudio.Craft(); this.Toast("合成 " + Blk.Names[rc.outT] + " ×" + Convert.ToString(made * rc.outN), 0xFFB9F6CA);
+            VxAudio.Craft(); this.Toast(Tr.F("toast.crafted", "合成 {0} ×{1}", VxText.Block(rc.outT), Convert.ToString(made * rc.outN)), 0xFFB9F6CA);
             this.meta.Add("crafts", made);
             if (this.meta.DailyAdd(2, 0, made)) { this.DailyDone(); }
-        } else { this.Deny("材料不够"); }
+        } else { this.Deny(Tr.T("toast.nomat", "材料不够")); }
     }
 
     // ---------------- 教学 ----------------
-    static string[] TutText = new string[] {
-        "用 W A S D 走路，走到远处发光的工地光柱旁",
-        "按 Q / E 转动镜头，看看四周",
-        "鼠标右键按住，挖下一块石头（石堆或地表下面都有）",
-        "按数字键 3 选中石头（也可以直接点下方背包栏）",
-        "鼠标左键在发光的全息蓝图格子里放石头",
-        "瞄准一个蓝图格，按 F 自动选中它要的材料",
-        "按 Tab 看委托簿，按 C 打开工作台",
-        "学会了！照着蓝图把石台建完吧" };
+    public const int TutCount = 8;
     void TutorialStep(double dt) {
         if (this.meta.island != 0) { return; }
         this.tutT = this.tutT + dt;
@@ -513,7 +512,7 @@ public partial class VxApp : IGuiHostLoop {
             this.meta.tutStep = s + 1; this.tutT = 0;
             if (s + 1 == 2) { this.tutYaw0 = this.camYaw; }
             Kit.Sfx.Coin();
-            this.fx.Text(640, 250, "✓ 完成", 0xFF7CFF8A, 28);
+            this.fx.Text(640, 250, Tr.T("tut.stepdone", "✓ 完成"), 0xFF7CFF8A, 28);
         }
     }
 
@@ -560,7 +559,8 @@ public partial class VxApp : IGuiHostLoop {
             if (this.screen == SAch) { this.DrawAch(); }
             if (this.screen == SSettings) { this.DrawSettings(); }
         }
-        if (this.screen == STitle && (this.settingsOpenFromTitle || this.achOpenFromTitle)) { if (this.settingsOpenFromTitle) { this.DrawSettings(); } else { this.DrawAch(); } }
+        if (this.screen == STitle && this.langPick) { this.DrawFirst(); }
+        else if (this.screen == STitle && (this.settingsOpenFromTitle || this.achOpenFromTitle)) { if (this.settingsOpenFromTitle) { this.DrawSettings(); } else { this.DrawAch(); } }
         this.fx.Draw();
         this.fx.DrawFlash();
         this.DrawAchToast();
@@ -833,7 +833,9 @@ public partial class VxApp : IGuiHostLoop {
 public class VxMain {
     static void Main() {
         Canvas.SetBackend(1);
-        GuiHost host = new GuiHost("立方世界", 1280, 720, 16);
+        LangData.Register();
+        Tr.Init("zan-voxel");
+        GuiHost host = new GuiHost(Tr.T("game.title", "立方世界"), 1280, 720, 16);
         host.Run(new VxApp());
     }
 }

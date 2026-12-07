@@ -30,8 +30,6 @@ public class Blk {
     public const int Lantern = 20;
     public const int Count = 21;
 
-    public static string[] Names = new string[] { "空气", "草地", "泥土", "石头", "原木", "树叶", "沙子", "木板", "石砖", "玻璃", "晶灯", "陶瓦", "晶矿",
-        "雪块", "冰", "砂岩", "樱叶", "彩布", "金砖", "花丛", "灯笼" };
     // 代表色（粒子 / 图标底色）
     public static int[] Colors = new int[] { 0, 0xFF5DAA3C, 0xFF8A5A36, 0xFF8C9096, 0xFF7A5634, 0xFF3E8F3A, 0xFFE2D08C, 0xFFC39457, 0xFF9AA3AE, 0xFFBFE8F2, 0xFFFFD36E, 0xFFC8553A, 0xFF5FD8E8,
         0xFFF4F8FC, 0xFFA8DCF0, 0xFFD9B77A, 0xFFF4A6C8, 0xFFE0406A, 0xFFE8B830, 0xFFE86A9A, 0xFFE8503A };

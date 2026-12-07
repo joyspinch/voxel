@@ -135,10 +135,10 @@ public class VxMeta {
     public int DailyTarget() { int k = this.DailyKind(); return k == 0 ? (this.DailyBlock() == Blk.Lamp ? 4 : 20) : (k == 1 ? 40 : (k == 2 ? 6 : 25)); }
     public string DailyText() {
         int k = this.DailyKind();
-        if (k == 0) { return "放置 " + Convert.ToString(this.DailyTarget()) + " 块" + Blk.Names[this.DailyBlock()]; }
-        if (k == 1) { return "挖掘 " + Convert.ToString(this.DailyTarget()) + " 块方块"; }
-        if (k == 2) { return "在工作台合成 " + Convert.ToString(this.DailyTarget()) + " 次"; }
-        return "在夜里放置 " + Convert.ToString(this.DailyTarget()) + " 块方块";
+        if (k == 0) { return Tr.F("daily.place", "放置 {0} 块{1}", Convert.ToString(this.DailyTarget()), VxText.Block(this.DailyBlock())); }
+        if (k == 1) { return Tr.F("daily.mine", "挖掘 {0} 块方块", Convert.ToString(this.DailyTarget())); }
+        if (k == 2) { return Tr.F("daily.craft", "在工作台合成 {0} 次", Convert.ToString(this.DailyTarget())); }
+        return Tr.F("daily.night", "在夜里放置 {0} 块方块", Convert.ToString(this.DailyTarget()));
     }
     public int DailyProgress() { return this.st.GetInt("daily" + Convert.ToString(VxMeta.Today()), 0); }
     public bool DailyClaimed() { return this.st.GetInt("dailyok" + Convert.ToString(VxMeta.Today()), 0) == 1; }
@@ -160,14 +160,6 @@ public class VxMeta {
 
 public class VxAch {
     public const int Count = 24;
-    public static string[] Names = new string[] {
-        "第一块砖", "建筑工", "大工匠", "小矿工", "掘地三尺", "第一份委托", "草岛完工", "沙洲完工",
-        "雪顶完工", "樱花完工", "满天星", "三星工匠", "工作台常客", "灯火通明", "夜猫子", "交个朋友",
-        "魅力小岛", "梦幻浮岛", "云海潜水员", "每日勤快", "创造者", "飞艇常客", "花匠", "玻璃艺术家" };
-    public static string[] Descs = new string[] {
-        "放置 1 块方块", "放置 500 块方块", "放置 3000 块方块", "挖掘 100 块方块", "挖掘 1000 块方块", "完成 1 份委托", "完成草岛全部 6 份委托", "完成沙洲岛全部委托",
-        "完成雪顶岛全部委托", "完成樱花岛全部委托", "收集全部 72 颗星", "10 份委托拿到三星", "合成 100 次", "放置 30 盏晶灯或灯笼", "在夜里放置 100 块方块", "认识 12 位岛民",
-        "任一岛屿魅力达到 3 星", "任一岛屿魅力达到 5 星", "从浮岛边上掉下去一次", "完成 5 次每日委托", "在创造平台放置 200 块", "乘飞艇旅行 10 次", "种下 50 丛花", "放置 100 块玻璃或冰" };
     public static string[] Keys = new string[] {
         "placed", "placed", "placed", "mined", "mined", "plans", "isl0", "isl1",
         "isl2", "isl3", "stars", "three", "crafts", "lights", "night", "npc",
