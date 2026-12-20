@@ -1,8 +1,8 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
-using Gui;
-using Game.Foundation.Gui;
+using Zan.Gui;
+using Zan.Game.Foundation.Gui;
 using Kit;
 
 // 界面：HUD、委托簿、工作台、码头、成就、设置、说明、暂停、标题；冒烟、经济验证、截图巡检。

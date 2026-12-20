@@ -6,3 +6,4 @@ legacy/
 shots/i18n/
 logs/
 .DS_Store
+.zan-cache/

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Gui;
-using Game.Render3D;
+using Zan.Gui;
+using Zan.Game.Render3D;
 using Kit;
 
 // 方块定义 + 程序化像素贴图（16×16 原画 → 4 倍放大成 64×64，一张图横排 顶/侧/底 三格）。

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Kit;
+using Platform;
 
 // 换行：用 common/platform 的 TextFit（中日按字 + 避头尾；西文/韩文/泰文按空格分词，
 // 词比整行还长才硬断）。Tr.Wrap 对泰文按码点断行，会把声调/元音符号甩到下一行行首，所以游戏里统一走这里。
@@ -9,7 +10,7 @@ public class Wr {
         List<string> res = new List<string>();
         List<string> paras = s.Split('\n');
         for (int p = 0; p < paras.Count; p = p + 1) {
-            List<string> ls = Platform.TextFit.Wrap(paras[p], maxW, size, G.Measure);
+            List<string> ls = TextFit.Wrap(paras[p], maxW, size, G.Measure);
             for (int i = 0; i < ls.Count; i = i + 1) { res.Add(ls[i]); }
         }
         return res;

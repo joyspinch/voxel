@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.Intrinsics;
-using Gui;
-using Game.Kit;
-using Game.Graphics;
-using Game.Render3D;
+using Zan.Gui;
+using Zan.Game.Kit;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
 using Kit;
+using Zan.Gui.Graphics;
+using Zan.Drawing.Imaging;
 
 // ---------------------------------------------------------------
 // 3D 小工具：网格构建（烘焙光照的顶点色）、带「不透明 → 半透明」分段的实例批、
@@ -233,12 +235,11 @@ public class VBatch {
     }
     public void Add(int mesh, string tex, Mat4 mvp, int tint) {
         if (this.count >= this.cap || mesh <= 0) { return; }
-        float[] m = mvp.m;
         nint p = this.buf + (nint)(this.count * 80);
-        Vector128.Store(p, Vector128.Create(m[0], m[4], m[8], m[12]));
-        Vector128.Store(p + (nint)16, Vector128.Create(m[1], m[5], m[9], m[13]));
-        Vector128.Store(p + (nint)32, Vector128.Create(m[2], m[6], m[10], m[14]));
-        Vector128.Store(p + (nint)48, Vector128.Create(m[3], m[7], m[11], m[15]));
+        Vector128.Store(p, Vector128.Create(mvp.M0, mvp.M4, mvp.M8, mvp.M12));
+        Vector128.Store(p + (nint)16, Vector128.Create(mvp.M1, mvp.M5, mvp.M9, mvp.M13));
+        Vector128.Store(p + (nint)32, Vector128.Create(mvp.M2, mvp.M6, mvp.M10, mvp.M14));
+        Vector128.Store(p + (nint)48, Vector128.Create(mvp.M3, mvp.M7, mvp.M11, mvp.M15));
         if (tint == -1) { Vector128.Store(p + (nint)64, Vector128.Create(1.0f)); }
         else {
             Vector128.Store(p + (nint)64, Vector128.Create(
@@ -336,28 +337,28 @@ public class Cam {
 
     // 单位方块（0..1）平移到 (x,y,z)
     public static void Block(int mesh, string tex, double x, double y, double z, int tint) {
-        float[] m = Cam.vp.m;
+        Mat4 m = Cam.vp;
         float[] o = Cam.cm;
-        o[0] = m[0]; o[1] = m[4]; o[2] = m[8]; o[3] = m[12];
-        o[4] = m[1]; o[5] = m[5]; o[6] = m[9]; o[7] = m[13];
-        o[8] = m[2]; o[9] = m[6]; o[10] = m[10]; o[11] = m[14];
-        o[12] = (float)(m[0] * x + m[1] * y + m[2] * z + m[3]);
-        o[13] = (float)(m[4] * x + m[5] * y + m[6] * z + m[7]);
-        o[14] = (float)(m[8] * x + m[9] * y + m[10] * z + m[11]);
-        o[15] = (float)(m[12] * x + m[13] * y + m[14] * z + m[15]);
+        o[0] = m.M0; o[1] = m.M4; o[2] = m.M8; o[3] = m.M12;
+        o[4] = m.M1; o[5] = m.M5; o[6] = m.M9; o[7] = m.M13;
+        o[8] = m.M2; o[9] = m.M6; o[10] = m.M10; o[11] = m.M14;
+        o[12] = (float)(m.M0 * x + m.M1 * y + m.M2 * z + m.M3);
+        o[13] = (float)(m.M4 * x + m.M5 * y + m.M6 * z + m.M7);
+        o[14] = (float)(m.M8 * x + m.M9 * y + m.M10 * z + m.M11);
+        o[15] = (float)(m.M12 * x + m.M13 * y + m.M14 * z + m.M15);
         Cam.vb.AddCM(mesh, tex, o, tint);
     }
     // 平移 + 非等比缩放（单位方块 0..1）
     public static void Box(int mesh, string tex, double x, double y, double z, double sx, double sy, double sz, int tint) {
-        float[] m = Cam.vp.m;
+        Mat4 m = Cam.vp;
         float[] o = Cam.cm;
-        o[0] = (float)(m[0] * sx); o[1] = (float)(m[4] * sx); o[2] = (float)(m[8] * sx); o[3] = (float)(m[12] * sx);
-        o[4] = (float)(m[1] * sy); o[5] = (float)(m[5] * sy); o[6] = (float)(m[9] * sy); o[7] = (float)(m[13] * sy);
-        o[8] = (float)(m[2] * sz); o[9] = (float)(m[6] * sz); o[10] = (float)(m[10] * sz); o[11] = (float)(m[14] * sz);
-        o[12] = (float)(m[0] * x + m[1] * y + m[2] * z + m[3]);
-        o[13] = (float)(m[4] * x + m[5] * y + m[6] * z + m[7]);
-        o[14] = (float)(m[8] * x + m[9] * y + m[10] * z + m[11]);
-        o[15] = (float)(m[12] * x + m[13] * y + m[14] * z + m[15]);
+        o[0] = (float)(m.M0 * sx); o[1] = (float)(m.M4 * sx); o[2] = (float)(m.M8 * sx); o[3] = (float)(m.M12 * sx);
+        o[4] = (float)(m.M1 * sy); o[5] = (float)(m.M5 * sy); o[6] = (float)(m.M9 * sy); o[7] = (float)(m.M13 * sy);
+        o[8] = (float)(m.M2 * sz); o[9] = (float)(m.M6 * sz); o[10] = (float)(m.M10 * sz); o[11] = (float)(m.M14 * sz);
+        o[12] = (float)(m.M0 * x + m.M1 * y + m.M2 * z + m.M3);
+        o[13] = (float)(m.M4 * x + m.M5 * y + m.M6 * z + m.M7);
+        o[14] = (float)(m.M8 * x + m.M9 * y + m.M10 * z + m.M11);
+        o[15] = (float)(m.M12 * x + m.M13 * y + m.M14 * z + m.M15);
         Cam.vb.AddCM(mesh, tex, o, tint);
     }
     public static void Model(int mesh, Mat4 model, int tint) {
@@ -385,10 +386,10 @@ public class Cam {
 
     public static double sx; public static double sy;
     public static bool Project(double x, double y, double z) {
-        float[] m = Cam.vp.m;
-        double cx = m[0] * x + m[1] * y + m[2] * z + m[3];
-        double cy = m[4] * x + m[5] * y + m[6] * z + m[7];
-        double cwv = m[12] * x + m[13] * y + m[14] * z + m[15];
+        Mat4 m = Cam.vp;
+        double cx = m.M0 * x + m.M1 * y + m.M2 * z + m.M3;
+        double cy = m.M4 * x + m.M5 * y + m.M6 * z + m.M7;
+        double cwv = m.M12 * x + m.M13 * y + m.M14 * z + m.M15;
         if (cwv < 0.05) { return false; }
         double px = (1.0 + cx / cwv) * 0.5 * Cam.cw;
         double py = (1.0 + cy / cwv) * 0.5 * Cam.ch;
@@ -422,9 +423,9 @@ public class Overlay {
     }
     public static void End(Canvas main) {
         if (Overlay.direct) { return; }
-        nint px = Gui.Graphics.GuiRuntime.GetPixels(Overlay.cv.SurfaceId());
+        nint px = Zan.Gui.Graphics.GuiRuntime.GetPixels(Overlay.cv.SurfaceId());
         if (px == 0) { return; }
-        System.Drawing.Imaging.ImageCodec.RegisterArgb("mem:vx_overlay", px, Overlay.w, Overlay.h, Overlay.w);
+        Zan.Drawing.Imaging.ImageCodec.RegisterArgb("mem:vx_overlay", px, Overlay.w, Overlay.h, Overlay.w);
         main.BlitImage("mem:vx_overlay", 0, 0, Overlay.w, Overlay.h, 0, 0, Overlay.w, Overlay.h);
     }
 }
